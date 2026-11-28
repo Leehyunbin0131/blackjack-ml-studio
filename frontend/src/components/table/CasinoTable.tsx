@@ -1,5 +1,5 @@
 import { AnimatePresence, animate, motion } from "framer-motion";
-import { BrainCircuit, CircleDollarSign, Loader2, RefreshCw, Shuffle, X } from "lucide-react";
+import { BrainCircuit, CircleDollarSign, Loader2, RefreshCw, RotateCcw, Shuffle, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, errMsg, isConflict } from "../../api/client";
 import type { Action, Advice, BetAdvice, BetPolicy, GameState, ModelId, Outcome } from "../../api/types";
@@ -208,6 +208,37 @@ export function CasinoTable() {
   const onRebet = () => { if (state && state.last_bet <= state.bankroll) setChips(decompose(state.last_bet)); };
   const onAllIn = () => { if (state) { audio.play("chips_stack"); setChips(decompose(Math.min(Math.floor(state.bankroll), state.max_bet))); } };
   const onApplyBet = (bet: number) => { if (state) setChips(decompose(Math.min(bet, state.max_bet, Math.floor(state.bankroll)))); };
+  const onNewGame = async () => {
+    if (inflight) return;
+    audio.unlock();
+    audio.play("shuffle");
+    apRunRef.current++;
+    setAp((p) => (p.on ? { ...p, on: false } : p));
+    setApNote(null);
+    setApHands(0);
+    window.clearTimeout(animTimer.current);
+    setAnimating(false);
+    setBanner(false);
+    setShuffleFlash(false);
+    setChips([]);
+    setAdvice(null);
+    setAdviceError(null);
+    setBetAdvice(null);
+    setBetError(null);
+    setTiming({ deal: {}, flip: {} });
+    setDoubleDelay(null);
+    busyRef.current = true;
+    setInflight(true);
+    try {
+      await newSession();
+      setToast("새 게임을 시작했습니다 ($1,000 · 새 슈)");
+    } catch (e) {
+      setToast(errMsg(e));
+    } finally {
+      busyRef.current = false;
+      setInflight(false);
+    }
+  };
 
   useHotkeys({
     KeyH: () => state?.allowed_actions.includes("hit") && void act("hit"),
@@ -345,6 +376,10 @@ export function CasinoTable() {
                 <CircleDollarSign size={15} />리바이 $1,000
               </button>
             )}
+            <button type="button" disabled={inflight} onClick={() => void onNewGame()} title="보유 칩($1,000), 라운드, 슈, 통계를 처음부터 다시 시작합니다"
+              className="flex items-center gap-1.5 rounded-xl border border-gold-500/30 bg-black/35 px-3 py-1.5 text-xs font-bold text-stone-200 transition hover:border-gold-400 hover:text-ivory disabled:cursor-not-allowed disabled:opacity-40">
+              <RotateCcw size={13} />새 게임
+            </button>
             <Toggle checked={coachOn} onChange={setCoachOn} label={<span className="flex items-center gap-1"><BrainCircuit size={15} className="text-ml" />AI 코치</span>} />
           </div>
         </div>

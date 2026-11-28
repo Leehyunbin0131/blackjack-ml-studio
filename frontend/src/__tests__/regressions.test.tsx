@@ -882,3 +882,29 @@ describe("Pass 2 fixes: Arena running config sync & terminal cancel during pendi
     await waitFor(() => expect(screen.getByRole("button", { name: /빠른 테스트 학습/ })).toBeEnabled());
   });
 });
+
+describe("New game reset button", () => {
+  it("creates a fresh $1,000 session, updates localStorage, and stops autopilot", async () => {
+    localStorage.clear();
+    let created = 0;
+    const fetchMock = mockBackend(async (url, method) => {
+      if (url.pathname === "/api/game/sessions" && method === "POST") {
+        created++;
+        return created === 1
+          ? gameState({ session_id: "old-s", round: 12, bankroll: 420 })
+          : gameState({ session_id: "fresh-s", round: 0, bankroll: 1000 });
+      }
+      return undefined;
+    });
+    render(<App />);
+    expect(await screen.findByText("#12")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "시작" }));
+    expect(screen.getByRole("button", { name: "중지" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "새 게임" }));
+    expect(await screen.findByText("#0")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "시작" })).toBeInTheDocument();
+    expect(localStorage.getItem("bj_session_id")).toBe("fresh-s");
+    expect(posts(fetchMock, "/api/game/sessions")).toHaveLength(2);
+  });
+});
