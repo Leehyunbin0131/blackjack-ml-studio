@@ -16,18 +16,29 @@ function Invoke-Npm([string[]]$NpmArgs) {
     finally { Pop-Location }
 }
 
+function Ensure-FrontDeps {
+    if ((Test-Path (Join-Path $Front "package.json")) -and -not (Test-Path (Join-Path $Front "node_modules"))) {
+        Write-Host "frontend/node_modules not found; installing frontend dependencies..."
+        if (Test-Path (Join-Path $Front "package-lock.json")) { Invoke-Npm @("ci") } else { Invoke-Npm @("install") }
+    }
+}
+
 if ($Install) {
     python -m pip install -r requirements.txt
     if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     python -m pip install --only-binary=:all: category_encoders 2>$null
-    if ($LASTEXITCODE -ne 0) { Write-Host "category_encoders unavailable; using built-in BinaryEncoder" }
+    $ceCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($ceCode -ne 0) { Write-Host "category_encoders unavailable; using built-in BinaryEncoder" }
     $global:LASTEXITCODE = 0
     if (Test-Path (Join-Path $Front "package.json")) {
         if (Test-Path (Join-Path $Front "package-lock.json")) { Invoke-Npm @("ci") } else { Invoke-Npm @("install") }
     }
 }
 
-if ($Build) { Invoke-Npm @("run", "build") }
+if ($Build) { Ensure-FrontDeps; Invoke-Npm @("run", "build") }
 
 if ($Pipeline) {
     python pipeline.py
@@ -35,6 +46,7 @@ if ($Pipeline) {
 }
 
 if ($Dev) {
+    Ensure-FrontDeps
     $env:VITE_BACKEND_PORT = "$Port"  # inherited by the Vite dev server: proxy /api to this backend
     Start-Process powershell -ArgumentList "-NoExit", "-Command",
         "Set-Location '$Root'; python -m uvicorn backend.api:app --host 127.0.0.1 --port $Port --reload --reload-dir backend"
@@ -45,6 +57,7 @@ if ($Dev) {
 if ($Install -or $Build -or $Pipeline) { return }
 
 if (-not (Test-Path (Join-Path $Front "dist\index.html")) -and (Test-Path (Join-Path $Front "package.json"))) {
+    Ensure-FrontDeps
     Invoke-Npm @("run", "build")
 }
 Start-Job -ScriptBlock { param($p) Start-Sleep -Seconds 3; Start-Process "http://127.0.0.1:$p" } -ArgumentList $Port | Out-Null
