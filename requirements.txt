@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+numpy
+pandas
+scikit-learn
+scipy
+joblib
+# unpinned on purpose: keeps an existing CUDA build (e.g. torch 2.11.0+cu128) untouched
+torch
+pydantic
+httpx
+pytest
