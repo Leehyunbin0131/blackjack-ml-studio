@@ -191,8 +191,7 @@ export function CoachHUD(props: {
   // During autopilot, lock CoachHUD to a compact fixed-height summary so the right sidebar never jumps.
   if (props.autopilot) {
     return (
-      <Panel title="AI 코치 · 자동 진행 요약" icon={<BrainCircuit size={16} />}
-        subtitle="자동 진행 중에는 화면 흔들림을 막기 위해 핵심만 표시합니다"
+      <Panel title="AI 코치 · 실시간 요약" icon={<BrainCircuit size={16} />}
         actions={<ModelSwitcher value={selected} onChange={props.setSelected} />}>
         <div className="grid h-[74px] grid-cols-3 items-center gap-2 text-center">
           <div className="rounded-lg bg-black/30 px-2 py-2">
