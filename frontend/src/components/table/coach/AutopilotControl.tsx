@@ -35,7 +35,7 @@ export function AutopilotControl({ ap, setAp, model, baseUnit, note, handsPlayed
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-stone-300">베팅 방식</span>
           <Select<BetPolicy> value={ap.betMode} onChange={(v) => setAp({ ...ap, betMode: v })}
-            options={(["flat", "ml_kelly", "q_bet"] as BetPolicy[]).map((p) => ({ value: p, label: BET_POLICY_KO[p] }))} />
+            options={[{ value: "flat", label: BET_POLICY_KO.flat }, { value: "ml_kelly", label: BET_POLICY_KO.ml_kelly }]} />
         </div>
         <p className="text-[11px] leading-relaxed text-stone-500">
           {ap.betMode === "flat" ? "직전 베팅액(없으면 $10)으로 고정 베팅합니다." : `매 핸드 전 /bet-advice를 호출해 기본 단위 $${baseUnit} × 추천 배수(1×~8×)로 베팅합니다.`}

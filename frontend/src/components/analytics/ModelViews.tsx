@@ -1,16 +1,15 @@
-// PcaScatter2D · RegressionPanel · ClassifierLeaderboard · ConfusionMatrix · StrategyHeatmap · TrainingCurves
-import { useMemo, useState } from "react";
+// PcaScatter2D · RegressionPanel · ClassifierLeaderboard · ConfusionMatrix · StrategyHeatmap
+import { useState } from "react";
 import {
-  Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart,
+  Bar, BarChart, CartesianGrid, Cell, Legend, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart,
   Tooltip, XAxis, YAxis, ZAxis,
 } from "recharts";
-import { Activity, Grid3x3, LineChart as LineIcon, Sigma, Trophy } from "lucide-react";
+import { Grid3x3, Sigma, Trophy } from "lucide-react";
 import type { Action, ClassifierReport, ModelId, PipelineReport, StrategyMap } from "../../api/types";
 import { useModels } from "../../context/ModelsContext";
 import { num, pct } from "../../lib/format";
-import { ACTIONS, ACTION_COLORS, ACTION_EN, ACTION_KO, MODEL_COLORS, MODEL_NAMES } from "../../lib/modelMeta";
+import { ACTIONS, ACTION_COLORS, ACTION_EN, ACTION_KO, FALLBACK_MODELS, MODEL_COLORS, MODEL_NAMES } from "../../lib/modelMeta";
 import { Badge, ChartBox, MoreToggle, Panel, Select, StatTile, Toggle, axisProps, chartTooltipStyle } from "../common/ui";
-import { DeviceCard } from "../lab/LabParts";
 
 // ---------- PCA 2D ----------
 export function PcaScatter2D({ r }: { r: PipelineReport }) {
@@ -265,8 +264,9 @@ function HeatRow({ label, cells, optRow, diff, cols, onHover }: { label: string;
 
 export function StrategyHeatmap() {
   const { maps, models, error, refresh } = useModels();
-  const ids = (Object.keys(maps) as ModelId[]);
-  const [sel, setSel] = useState<ModelId>(ids.includes("mlp") ? "mlp" : ids[0] ?? "optimal");
+  const ids = Object.keys(maps) as ModelId[];
+  const [selected, setSelected] = useState<ModelId | null>(null);
+  const sel = selected && maps[selected] ? selected : ids.find((id) => !FALLBACK_MODELS.includes(id)) ?? ids[0] ?? "optimal";
   const [diff, setDiff] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const m = maps[sel] ?? maps.optimal;
@@ -285,7 +285,7 @@ export function StrategyHeatmap() {
     <Panel title="전략 히트맵 (결정 경계)" subtitle="플레이어 합계 × 딜러 업카드 · 2장 기준 · 색 = 행동, 진하기 = 확률" icon={<Grid3x3 size={16} />}
       actions={
         <>
-          <Select<ModelId> value={sel} onChange={setSel} options={ids.map((id) => ({ value: id, label: models?.models.find((x) => x.id === id)?.name_ko ?? MODEL_NAMES[id] }))} />
+          <Select<ModelId> value={sel} onChange={setSelected} options={ids.map((id) => ({ value: id, label: models?.models.find((x) => x.id === id)?.name_ko ?? MODEL_NAMES[id] }))} />
           <Toggle checked={diff} onChange={setDiff} label="최적 대비 차이" />
         </>
       }>
@@ -303,59 +303,5 @@ export function StrategyHeatmap() {
         </div>
       </div>
     </Panel>
-  );
-}
-
-// ---------- Training curves ----------
-export function TrainingCurves({ r }: { r: PipelineReport }) {
-  const q = r.qlearning;
-  const mlp = r.mlp;
-  const qCurve = useMemo(() => q.curve, [q.curve]);
-  return (
-    <div className="grid gap-5 xl:grid-cols-[1fr_1fr_340px]">
-      <Panel title="Q-러닝 보상 곡선" subtitle={`${q.episodes.toLocaleString()} 에피소드 · 방문 상태 ${q.states_visited}개`} icon={<Activity size={16} />}>
-        <ChartBox h={300}>
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={qCurve} margin={{ top: 8, right: 4, left: -8, bottom: 4 }}>
-              <CartesianGrid stroke="#ffffff0d" />
-              <XAxis dataKey="episode" {...axisProps} tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))} />
-              <YAxis yAxisId="r" {...axisProps} tickFormatter={(v: number) => v.toFixed(2)} />
-              <YAxis yAxisId="e" orientation="right" domain={[0, 1]} {...axisProps} />
-              <Tooltip {...chartTooltipStyle} formatter={(v) => num(Number(v), 4)} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <ReferenceLine yAxisId="r" y={0} stroke="#78716c" strokeDasharray="3 3" />
-              <Line yAxisId="r" type="monotone" dataKey="avg_reward" name="평균 보상" stroke="#F43F5E" strokeWidth={2.2} dot={false} />
-              <Line yAxisId="e" type="monotone" dataKey="epsilon" name="탐색률 ε" stroke="#94A3B8" strokeDasharray="4 3" dot={false} />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </ChartBox>
-      </Panel>
-      <Panel title="PyTorch MLP 학습 곡선" subtitle={`${mlp.curve.length} 에폭 · train/val 손실 & 검증 정확도`} icon={<LineIcon size={16} />}>
-        <ChartBox h={300}>
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={mlp.curve} margin={{ top: 8, right: 4, left: -8, bottom: 4 }}>
-              <CartesianGrid stroke="#ffffff0d" />
-              <XAxis dataKey="epoch" {...axisProps} />
-              <YAxis yAxisId="l" {...axisProps} tickFormatter={(v: number) => v.toFixed(2)} />
-              <YAxis yAxisId="a" orientation="right" domain={["auto", 1]} {...axisProps} tickFormatter={(v: number) => `${(v * 100).toFixed(0)}%`} />
-              <Tooltip {...chartTooltipStyle} formatter={(v, n) => (String(n).includes("정확도") ? pct(Number(v), 2) : num(Number(v), 4))} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Line yAxisId="l" type="monotone" dataKey="train_loss" name="학습 손실" stroke="#06B6D4" strokeWidth={2} dot={false} />
-              <Line yAxisId="l" type="monotone" dataKey="val_loss" name="검증 손실" stroke="#A855F7" strokeWidth={2} dot={false} />
-              <Line yAxisId="a" type="monotone" dataKey="val_accuracy" name="검증 정확도" stroke="#D4AF37" strokeWidth={2.4} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </ChartBox>
-      </Panel>
-      <div className="space-y-3">
-        <DeviceCard d={mlp.device} />
-        <div className="panel p-3 text-xs text-stone-400">
-          <div className="mb-1 font-bold text-stone-200">단계별 소요 시간</div>
-          {Object.entries(r.durations).map(([k, v]) => (
-            <div key={k} className="flex justify-between border-b border-white/5 py-0.5"><span className="font-mono">{k}</span><span className="font-mono text-gold-300">{(v ?? 0).toFixed(2)}s</span></div>
-          ))}
-        </div>
-      </div>
-    </div>
   );
 }

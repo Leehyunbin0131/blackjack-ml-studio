@@ -1,4 +1,4 @@
-import { Cpu, Database, ListChecks, Loader2, Play, RefreshCw, RotateCcw, Rocket, SlidersHorizontal, Square, Trophy, Zap } from "lucide-react";
+import { Database, ListChecks, Loader2, Package, Play, RefreshCw, RotateCcw, Rocket, SlidersHorizontal, Square, Trophy } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, errMsg } from "../../api/client";
 import type { JobStage, JobStatus, PipelineDefaults, PipelineParams, PipelineSummary } from "../../api/types";
@@ -7,20 +7,18 @@ import { cancelNotice, isTerminal, useJob } from "../../hooks/useJob";
 import { audio } from "../../lib/audio";
 import { int, pct } from "../../lib/format";
 import { Badge, Disclosure, Panel, SectionTitle, StatTile } from "../common/ui";
-import { DeviceCard, DeviceSelector, LogConsole, MilestoneSummary, OverallProgress, ParamForm, RunSummary, STAGE_LABELS, STAGE_ORDER, StageTimeline } from "./LabParts";
+import { LogConsole, MilestoneSummary, OverallProgress, ParamForm, RunSummary, STAGE_LABELS, STAGE_ORDER, StageTimeline } from "./LabParts";
 
-const QUICK: Partial<PipelineParams> = { n_hands: 5000, q_episodes: 20000, mlp_epochs: 3, dealer_rollouts: 100000 };
+const QUICK = { n_hands: 5000, dealer_rollouts: 100000 };
 const STATE_KO: Record<JobStatus["state"], string> = { queued: "대기 중", running: "실행 중", succeeded: "성공", failed: "실패", cancelled: "취소됨" };
 
 function StatusStrip() {
   const { models, report } = useModels();
   if (!models?.bundle_version || !report) return null;
   const best = [...report.classifiers].sort((a, b) => b.accuracy - a.accuracy)[0];
-  const dev = report.mlp?.device;
   return (
     <div className="grid gap-3 sm:grid-cols-3">
-      <StatTile icon={dev?.device === "cuda" ? <Zap size={12} /> : <Cpu size={12} />} label="현재 적용된 모델" value={<span className="text-base">{models.bundle_version}</span>}
-        sub={dev ? `${dev.device.toUpperCase()} · ${dev.device_name || "알 수 없음"}` : "디바이스 알 수 없음"} tone="gold" />
+      <StatTile icon={<Package size={12} />} label="현재 적용된 모델" value={<span className="text-base">{models.bundle_version}</span>} tone="gold" />
       <StatTile icon={<Trophy size={12} />} label="최고 성능 AI" value={best ? pct(best.accuracy) : "—"}
         sub={best ? `${best.name_ko} · 최적 일치 ${pct(best.agreement_with_optimal)}` : "분류 모델 없음"} tone="win" />
       <StatTile icon={<Database size={12} />} label="학습 데이터" value={`${int(report.dataset.n_hands)}핸드`} sub={`${int(report.dataset.n_rows)}개 의사결정`} />
@@ -29,7 +27,7 @@ function StatusStrip() {
 }
 
 export function PipelineLab() {
-  const { models, refresh } = useModels();
+  const { refresh } = useModels();
   const [defs, setDefs] = useState<PipelineDefaults | null>(null);
   const [params, setParams] = useState<PipelineParams | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -93,7 +91,7 @@ export function PipelineLab() {
 
   return (
     <div className="space-y-5">
-      <SectionTitle kicker="ML PIPELINE LAB" title="파이프라인 실습" desc="최적 전략 계산부터 데이터 생성, 9개 AI 모델 학습, 테이블 자동 적용까지 한 번에 실행합니다." />
+      <SectionTitle kicker="ML PIPELINE LAB" title="파이프라인 실습" desc="최적 전략으로 데이터를 만들고 분류 모델 4종과 동적 베팅 모델을 학습해 테이블에 자동으로 적용합니다." />
 
       {loadErr && (
         <div className="panel flex flex-wrap items-center gap-3 px-4 py-3 text-sm text-rose-300">
@@ -105,7 +103,7 @@ export function PipelineLab() {
       <StatusStrip />
 
       <Panel title="원클릭 학습" icon={<Rocket size={16} />}
-        subtitle={job ? `작업 ${job.job_id.slice(0, 8)} · ${STATE_KO[job.state]}` : "버튼 한 번으로 데이터 생성부터 9개 AI 모델 학습·자동 적용까지 완료합니다."}>
+        subtitle={job ? `작업 ${job.job_id.slice(0, 8)} · ${STATE_KO[job.state]}` : undefined}>
         <div className="space-y-4">
           {running ? (
             <div className="flex flex-wrap items-center gap-3">
@@ -117,12 +115,12 @@ export function PipelineLab() {
               <button disabled={!canStart} onClick={() => void start(defs && defs.defaults)}
                 className="btn-gold flex flex-col items-start gap-0.5 rounded-2xl px-5 py-4 text-left disabled:opacity-40">
                 <span className="flex items-center gap-2 text-base font-black">{starting ? <Loader2 size={17} className="animate-spin" /> : <Play size={17} />}표준 학습 시작</span>
-                <span className="text-xs font-semibold opacity-80">{int(defs?.defaults.n_hands ?? 30000)}핸드 · 권장 · 약 30초</span>
+                <span className="text-xs font-semibold opacity-80">{int(defs?.defaults.n_hands ?? 30000)}핸드 · 권장</span>
               </button>
               <button disabled={!canStart} onClick={() => void start(defs && { ...defs.defaults, ...QUICK })}
                 className="flex flex-col items-start gap-0.5 rounded-2xl border-2 border-ml/50 bg-ml/5 px-5 py-4 text-left text-cyan-100 transition hover:bg-ml/10 disabled:opacity-40">
                 <span className="flex items-center gap-2 text-base font-black"><Rocket size={17} />빠른 테스트 학습</span>
-                <span className="text-xs font-semibold text-cyan-200/70">{int(QUICK.n_hands)}핸드 · 빠른 체험 · 약 15초</span>
+                <span className="text-xs font-semibold text-cyan-200/70">{int(QUICK.n_hands)}핸드 · 빠른 체험</span>
               </button>
             </div>
           )}
@@ -148,7 +146,6 @@ export function PipelineLab() {
                 실행 중인 작업 설정: {int(jp.n_hands)}핸드 · 시드 {jp.seed} · 스케일러 {jp.scaler} <span className="text-stone-400">(아래 입력값은 다음 실행용 초안입니다)</span>
               </p>
             )}
-            <DeviceSelector value={params.device} onChange={(d) => set({ device: d })} system={models?.system} disabled={running} />
             <ParamForm params={params} bounds={defs.bounds} set={set} disabled={running} />
             <div className="flex flex-wrap justify-end gap-2 border-t border-gold-500/10 pt-4">
               <button disabled={running} onClick={() => { audio.play("click"); setParams(defs.defaults); }}
@@ -162,10 +159,7 @@ export function PipelineLab() {
 
       <Disclosure title="상세 단계 · 실시간 로그" icon={<ListChecks size={16} />} badge={<Badge color="#94A3B8">{logs.length}줄</Badge>}>
         <div className="grid gap-5 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-          <div className="space-y-4">
-            <StageTimeline stages={stages} />
-            {summary?.device && <DeviceCard d={summary.device} />}
-          </div>
+          <StageTimeline stages={stages} />
           <LogConsole logs={logs} running={running} />
         </div>
       </Disclosure>

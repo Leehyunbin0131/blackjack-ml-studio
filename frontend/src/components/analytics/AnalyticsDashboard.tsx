@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
-import { Box, Coins, Cpu, Database, Orbit, RefreshCw, Trophy, Zap } from "lucide-react";
+import { Box, Coins, Database, Orbit, RefreshCw, Timer, Trophy } from "lucide-react";
 import type { ModelId, PipelineReport, StrategyMap } from "../../api/types";
 import { useModels } from "../../context/ModelsContext";
 import { int, pct, secs, signed } from "../../lib/format";
 import { ACTIONS, ACTION_COLORS, ACTION_KO, MODEL_NAMES } from "../../lib/modelMeta";
 import { Badge, Disclosure, EmptyState, Panel, SectionTitle, Segmented, Select, StatTile } from "../common/ui";
+import { STAGE_LABELS, STAGE_ORDER } from "../lab/LabParts";
 import { BettingAnalysis } from "./BettingAnalysis";
 import { DatasetOverview, EncodingView, ScalerComparison } from "./DatasetViews";
-import { ClassifierLeaderboard, PcaScatter2D, RegressionPanel, StrategyHeatmap, TrainingCurves } from "./ModelViews";
+import { ClassifierLeaderboard, PcaScatter2D, RegressionPanel, StrategyHeatmap } from "./ModelViews";
 import { Scatter3D, type Scatter3DData } from "./Scatter3D";
 
 type SubTab = "summary" | "3d" | "betting" | "details";
@@ -116,17 +117,14 @@ function Loadings({ r }: { r: PipelineReport }) {
 function ExecutiveKpis({ r }: { r: PipelineReport }) {
   const best = [...r.classifiers].sort((a, b) => b.accuracy - a.accuracy)[0];
   const d = r.dataset;
-  const dev = r.mlp?.device;
   const cleaned = Object.values(d.missing_before).reduce((a, b) => a + b, 0) - Object.values(d.missing_after).reduce((a, b) => a + b, 0);
   const b = r.betting;
   return (
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
       <StatTile icon={<Trophy size={12} />} label="최고 성능 AI" tone="gold" value={best ? best.name_ko : "—"}
         sub={best ? `정확도 ${pct(best.accuracy)} · 최적 일치 ${pct(best.agreement_with_optimal)}` : "분류 모델 없음"} />
       <StatTile icon={<Database size={12} />} label="학습 데이터" value={`${int(d.n_hands)}핸드`}
         sub={`${int(d.n_rows)}개 의사결정 · 결측치 ${int(cleaned)}건 정리`} />
-      <StatTile icon={dev?.device === "cuda" ? <Zap size={12} /> : <Cpu size={12} />} label="딥러닝 가속" tone={dev?.device === "cuda" ? "win" : "default"}
-        value={dev ? dev.device.toUpperCase() : "알 수 없음"} sub={dev ? `${dev.device_name || "알 수 없음"} · MLP ${secs(dev.train_seconds)}` : "디바이스 정보 없음"} />
       <StatTile icon={<Coins size={12} />} label="동적 베팅 요약" tone="ml"
         value={b ? `${b.backtest.ml_kelly_avg_mult.toFixed(2)}×` : "—"}
         sub={b ? `ML 켈리 평균 배수 · TC 기울기 ${signed(b.ridge_coef.true_count, 4)}` : "베팅 리포트 없음"} />
@@ -145,10 +143,11 @@ export function AnalyticsDashboard() {
     );
   }
   const r = report;
+  const timedStages = STAGE_ORDER.filter((id) => r.durations[id] != null);
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-3">
-        <SectionTitle kicker="ANALYTICS" title="AI 모델 분석" desc={`번들 ${r.bundle_version} · ${new Date(r.trained_at).toLocaleString("ko-KR")} · ${r.mlp?.device?.device.toUpperCase() ?? "알 수 없음"}`} />
+        <SectionTitle kicker="ANALYTICS" title="AI 모델 분석" desc={`번들 ${r.bundle_version} · ${new Date(r.trained_at).toLocaleString("ko-KR")}`} />
         <button onClick={() => void refresh()} className="mb-3 ml-auto flex items-center gap-1.5 rounded-lg border border-gold-500/30 px-3 py-1.5 text-xs font-bold text-stone-200 hover:bg-white/5">
           <RefreshCw size={13} className={loading ? "animate-spin" : ""} />새로고침
         </button>
@@ -180,7 +179,18 @@ export function AnalyticsDashboard() {
         <section><SectionTitle kicker="ENCODING" title="범주형 인코딩" desc="LabelEncoder(hand_type) · BinaryEncoder(dealer_up_label → 4비트)" /><EncodingView r={r} /></section>
         <section><SectionTitle kicker="SCALING" title="스케일러 비교" desc="학습셋 fit, 테스트셋 평가 (누수 없음)" /><ScalerComparison r={r} /></section>
         <section><SectionTitle kicker="REGRESSION" title="선형 회귀 (p_win_stand)" desc="MSE · RMSE · MAE · MAPE · R²" /><RegressionPanel r={r} /></section>
-        <section><SectionTitle kicker="TRAINING" title="학습 곡선 & 디바이스" desc="Q-러닝 보상 수렴 · PyTorch MLP 손실/정확도" /><TrainingCurves r={r} /></section>
+        {timedStages.length > 0 && (
+          <Panel title="단계별 소요 시간" icon={<Timer size={16} />}>
+            <dl className="grid gap-x-5 sm:grid-cols-2">
+              {timedStages.map((id) => (
+                <div key={id} className="flex justify-between border-b border-white/5 py-1.5 text-xs">
+                  <dt className="text-stone-300">{STAGE_LABELS[id]}</dt>
+                  <dd className="font-mono text-gold-300">{secs(r.durations[id])}</dd>
+                </div>
+              ))}
+            </dl>
+          </Panel>
+        )}
       </div>
     </div>
   );

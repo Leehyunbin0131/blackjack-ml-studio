@@ -10,9 +10,9 @@ from datetime import datetime, timezone
 
 PIPELINE_STAGES = [
     ("optimal", "최적 전략 계산(몬테카를로)", .05), ("generate", "데이터 생성", .10),
-    ("preprocess", "전처리(결측치·인코딩)", .05), ("scaling", "스케일러 비교", .07), ("pca", "PCA 차원 축소", .04),
-    ("regression", "선형 회귀", .03), ("classifiers", "분류 모델 학습", .27), ("qlearning", "Q-러닝", .11),
-    ("mlp", "PyTorch MLP", .16), ("betting", "동적 베팅 모델 학습", .07), ("evaluate", "평가·전략 맵", .04),
+    ("preprocess", "전처리(결측치·인코딩)", .05), ("scaling", "스케일러 비교", .20), ("pca", "PCA 차원 축소", .04),
+    ("regression", "선형 회귀", .03), ("classifiers", "분류 모델 학습", .35),
+    ("betting", "ML 켈리 베팅 모델 학습", .02), ("evaluate", "평가·전략 맵", .15),
     ("deploy", "핫스왑 배포", .01)]
 ARENA_STAGES = [("arena", "AI 아레나 대전", 1.0)]
 TERMINAL = ("succeeded", "failed", "cancelled")

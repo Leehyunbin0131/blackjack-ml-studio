@@ -3,8 +3,10 @@ import json
 import random
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
@@ -13,21 +15,20 @@ from fastapi.testclient import TestClient
 
 from backend.api import create_app
 from backend.arena import ArenaParams, run_arena
-from backend.betting import (ER2, KAPPA, Q_PRIOR_N, BetSizer, _utility, betting_report, prior_edge, prior_q,
-                             recommended_bet, train_q_bet)
+from backend.betting import BetSizer, betting_report, recommended_bet
 from backend.blackjack import Card, Round, RuleError, Shoe, hand_value
 from backend.data import generate
 from backend.features import FEATURE_ORDER, NUMERIC, Preprocessor
 from backend.game import Session
 from backend.jobs import Cancelled, Job, JobManager
-from backend.models import ML_IDS, align_proba, mask_proba, select_device, stratified_subsample
+from backend.models import ML_IDS, align_proba, mask_proba, stratified_subsample
 from backend.pipeline import PipelineParams, run_pipeline
 from backend.policies import Policies
 from backend.registry import Registry, to_jsonable
 from backend.strategy import OptimalTable
 
-TINY = {"n_hands": 1500, "dealer_rollouts": 20000, "q_episodes": 10000, "mlp_epochs": 2, "rf_n_estimators": 20,
-        "svc_max_samples": 500, "mlp_batch": 256}
+TINY = {"n_hands": 1500, "dealer_rollouts": 20000, "rf_n_estimators": 20, "svc_max_samples": 500}
+SERVED_MODELS = ["random", "simple17", "optimal", "logistic", "knn", "svc", "rf"]
 
 
 def cards(*ranks):
@@ -169,27 +170,12 @@ def test_preprocessor_fit_on_train_only(opt):
     assert X.shape == (len(test), 12) and not np.isnan(X).any()
 
 
-# ------------------------------------------------------------------ torch device
-def test_select_device():
-    import torch
-    dev, info = select_device("auto")
-    if info["fallback_reason"] is None:  # a failed CUDA probe legitimately falls back
-        assert dev.type == ("cuda" if torch.cuda.is_available() else "cpu")
-    else:
-        assert dev.type == "cpu"
-    assert info["device"] == dev.type and info["infer_device"] == "cpu"
-    dev, info = select_device("cpu")
-    assert dev.type == "cpu" and info["fallback_reason"] is None
-
-
 # ------------------------------------------------------------------ bet sizing
-def test_bet_sizing_monotonic(opt):
-    _, hands = generate(3000, opt, behavior_epsilon=0.0, missing_rate=0.0, seed=5, record_decisions=False)
-    q, n = train_q_bet(hands["pre_deal_true_count"].to_numpy(), hands["bet_units_reward"].to_numpy())
-    for sizer in (BetSizer(), BetSizer({"coef": [0.004, 0.0, 0.0], "intercept": -0.004}, 0.3, q, n)):
+def test_bet_sizing_monotonic():
+    for sizer in (BetSizer(), BetSizer({"coef": [0.004, 0.0, 0.0], "intercept": -0.004}, 0.3)):
         assert sizer.ml_kelly(4, 3, 0.5) > sizer.ml_kelly(-3, 3, 0.5)
-        assert sizer.q_bet(4) > sizer.q_bet(-3)
-        assert sizer.ml_kelly(-3, 3, 0.5) == 1 and sizer.q_bet(-3) == 1
+        assert sizer.ml_kelly(-3, 3, 0.5) == 1
+        assert sizer.multiplier("flat", 4, 3, 0.5) == 1
     assert recommended_bet(10, 8, 1000) == 80
     assert recommended_bet(100, 8, 1000) == 250  # 25% bankroll cap
     assert recommended_bet(10, 8, 25) == 25
@@ -241,6 +227,10 @@ def client(tmp_path_factory):
                 break
             time.sleep(0.2)
         assert st["state"] == "succeeded", st["error"]
+        assert st["progress"] == 1
+        assert [s["id"] for s in st["stages"]] == ["optimal", "generate", "preprocess", "scaling", "pca", "regression",
+                                                    "classifiers", "betting", "evaluate", "deploy"]
+        assert "device" not in st["result"]
         gen = art / json.loads((art / "current.json").read_text(encoding="utf-8"))["dir"]
         assert all((gen / n).exists() for n in ("bundle.joblib", "report.json", "blackjack_dataset.csv"))
         assert not (art / "bundle.joblib").exists()
@@ -252,22 +242,27 @@ def test_health_models_defaults(client):
     h = strict_json(client.get("/api/health"))
     assert h["status"] == "ok" and h["bundle_version"].startswith("v3-")
     m = strict_json(client.get("/api/models"))
-    assert [x["id"] for x in m["models"]] == ["random", "simple17", "optimal", "logistic", "knn", "svc", "rf",
-                                              "qlearning", "mlp"]
+    assert [x["id"] for x in m["models"]] == SERVED_MODELS
     assert all(x["available"] for x in m["models"])
-    assert m["device"]["infer_device"] == "cpu"
+    assert "device" not in m and m["system"] == h["system"]
+    assert set(h["system"]) == {"python", "sklearn"}
     d = strict_json(client.get("/api/pipeline/defaults"))
     assert d["defaults"]["n_hands"] == 30000 and d["bounds"]["n_hands"]["max"] == 200000
+    assert not ({"q_episodes", "q_alpha", "q_epsilon", "mlp_epochs", "mlp_hidden", "mlp_lr", "mlp_batch", "device"}
+                & (d["defaults"].keys() | d["bounds"].keys()))
 
 
 def test_report_and_maps(client):
     rep = strict_json(client.get("/api/report"))
     assert set(rep["dataset"]["class_balance"]) == {"stand", "hit", "double"}
     clf = {c["model_id"]: c for c in rep["classifiers"]}
-    assert set(clf) == {"logistic", "knn", "svc", "rf", "qlearning", "mlp"}
+    assert set(clf) == {"logistic", "knn", "svc", "rf"}
+    assert not ({"qlearning", "mlp"} & rep.keys())
     assert np.array(clf["rf"]["confusion"]).shape == (3, 3)
     assert set(clf["rf"]["per_class"]) == {"stand", "hit", "double"}
     assert rep["betting"]["multipliers"] == [1, 2, 4, 8] and len(rep["betting"]["tc_edge_curve"]) == 10
+    assert set(rep["betting"]["backtest"]) == {"n_test_hands", "flat_ev_per_hand", "flat_roi", "ml_kelly_ev_per_hand",
+                                                "ml_kelly_roi", "ml_kelly_avg_mult"}
     assert rep["dataset"]["missing_before"]["true_count"] > 0 and rep["dataset"]["missing_after"]["true_count"] == 0
     maps = strict_json(client.get("/api/strategy/maps?models=optimal,rf"))
     assert maps["optimal"]["agreement_with_optimal"] == 1.0 and "ev" in maps["optimal"]
@@ -275,7 +270,7 @@ def test_report_and_maps(client):
     assert client.get("/api/strategy/maps?models=nope").json()["error"]["code"] == "MODEL_UNAVAILABLE"
     pol = client.app_.state.registry.get()
     # masking: 3+ card / no-double states never put mass on double
-    assert np.all(pol.bundle.tables["mlp"][..., 0, 2] == 0)
+    assert all(np.all(table[..., 0, 2] == 0) for table in pol.bundle.tables.values())
 
 
 def test_game_flow_with_double(client):
@@ -285,8 +280,9 @@ def test_game_flow_with_double(client):
     assert s["phase"] == "betting" and s["bankroll"] == 1000 and s["allowed_actions"] == ["deal"]
     ba = strict_json(client.get(f"/api/game/sessions/{sid}/bet-advice?base_bet=10&policy=ml_kelly"))
     assert ba["recommended_multiplier"] in (1, 2, 4, 8) and 10 <= ba["recommended_bet"] <= 1000
-    ba = strict_json(client.get(f"/api/game/sessions/{sid}/bet-advice?base_bet=5000&policy=q_bet"))
-    assert ba["recommended_bet"] <= 1000 and ba["q_bet"]["bet"] <= 1000
+    ba = strict_json(client.get(f"/api/game/sessions/{sid}/bet-advice?base_bet=5000&policy=flat"))
+    assert ba["recommended_multiplier"] == 1 and ba["recommended_bet"] <= 1000
+    assert "q_bet" not in ba and ba["ml_kelly"]["bet"] <= 1000
     store.get(sid).shoe = Shoe(stacked=["5", "6", "6", "10", "10", "10"])  # P 11 vs D 6 (10)
     st = strict_json(client.post(f"/api/game/sessions/{sid}/deal", json={"bet": 50, "expected_revision": 0}))
     assert st["phase"] == "player_turn" and "double" in st["allowed_actions"]
@@ -294,7 +290,9 @@ def test_game_flow_with_double(client):
     assert st["dealer"]["total"] == 6
     adv = strict_json(client.get(f"/api/game/sessions/{sid}/advice?model=svc"))
     assert adv["optimal"]["action"] == "double" and adv["can_double"] and adv["selected"] == "svc"
-    assert len(adv["models"]) == 9 and adv["consensus"] is not None
+    assert [model["model_id"] for model in adv["models"]] == SERVED_MODELS and adv["consensus"] is not None
+    for model in ("qlearning", "mlp"):
+        assert client.get(f"/api/game/sessions/{sid}/advice?model={model}").json()["error"]["code"] == "MODEL_UNAVAILABLE"
     assert all(abs(m["p_stand"] + m["p_hit"] + m["p_double"] - 1) < 1e-3 for m in adv["models"])
     assert client.get(f"/api/game/sessions/{sid}/bet-advice").status_code == 409
     st = strict_json(client.post(f"/api/game/sessions/{sid}/double", json={"source": "human", "expected_revision": st["revision"]}))
@@ -341,6 +339,16 @@ def test_error_shapes(client):
     assert client.post(f"/api/game/sessions/{sid}/rebuy", json={"expected_revision": 0}).status_code == 409
 
 
+def test_removed_models_and_betting_policy_are_rejected(client):
+    for model in ("qlearning", "mlp"):
+        assert client.get(f"/api/strategy/maps?models={model}").json()["error"]["code"] == "MODEL_UNAVAILABLE"
+        assert client.post("/api/arena/run", json={"models": [model]}).status_code == 422
+    assert client.post("/api/arena/run", json={"bet_policy": "q_bet"}).status_code == 422
+    assert client.post("/api/pipeline/run", json={"q_episodes": 20000}).status_code == 422
+    sid = client.post("/api/game/sessions", json={}).json()["session_id"]
+    assert client.get(f"/api/game/sessions/{sid}/bet-advice?policy=q_bet").status_code == 422
+
+
 def test_arena_crn_and_dynamic_bets(client):
     pol = client.app_.state.registry.get()
     p = ArenaParams(hands=300, models=["optimal", "rf", "simple17"], bet_policy="ml_kelly")
@@ -357,7 +365,8 @@ def test_arena_crn_and_dynamic_bets(client):
 
 
 def test_arena_job_polls_to_terminal_ledger(client):
-    r = client.post("/api/arena/run", json={"hands": 200, "models": ["optimal", "random", "mlp"]})
+    bankroll = 5000
+    r = client.post("/api/arena/run", json={"hands": 200, "bankroll": bankroll, "models": ["optimal", "random", "rf"]})
     assert r.status_code == 202
     jid = r.json()["job_id"]
     for _ in range(300):
@@ -371,7 +380,7 @@ def test_arena_job_polls_to_terminal_ledger(client):
     for row in res["standings"]:
         assert row["bet_mode"] == "flat" and row["broke_at_hand"] is None and row["hands_played"] == 200
         assert row["total_wagered"] == 10 * (row["hands_played"] + row["doubles"])
-        assert row["final_bankroll"] == pytest.approx(1000 + row["net"])
+        assert row["final_bankroll"] == pytest.approx(bankroll + row["net"])
         assert res["series"]["bankrolls"][row["model_id"]][-1] == row["final_bankroll"]
 
 
@@ -390,10 +399,6 @@ def test_static_spa_serving(tmp_path):
 
 
 # ================================================================== review_1 regression tests
-FAST = {"n_hands": 1500, "dealer_rollouts": 20000, "q_episodes": 10000, "mlp_epochs": 2, "rf_n_estimators": 20,
-        "svc_max_samples": 500, "mlp_batch": 256}
-
-
 @pytest.fixture(scope="module")
 def spied_run(tmp_path_factory):
     """Production run_pipeline with spies on every fit boundary (preprocessing, PCA, Ridge)."""
@@ -419,7 +424,7 @@ def spied_run(tmp_path_factory):
         mp.setattr(Preprocessor, "fit", spy_pre)
         mp.setattr(PCA, "fit", spy_pca)
         mp.setattr(bp, "fit_ml_kelly", spy_ridge)
-        bundle, summary = run_pipeline(PipelineParams(**FAST, seed=7), Job("pipeline", {}), art)
+        bundle, summary = run_pipeline(PipelineParams(**TINY, seed=7), Job("pipeline", {}), art)
     df = pd.read_csv(art / "generations" / bundle.version / "blackjack_dataset.csv")
     train_shoes = set(fits[0]["shoe_id"])
     return SimpleNamespace(bundle=bundle, summary=summary, df=df, fits=fits, pcas=pcas, ridges=ridges, art=art,
@@ -435,9 +440,9 @@ def test_pipeline_split_is_shoe_disjoint_and_fits_train_only(spied_run):
     assert rep["dataset"]["split"] == "shoe_id"
     assert rep["dataset"]["n_train"] == n_train and rep["dataset"]["n_test"] == len(r.test)
     # outer preprocessing + 4 scaler-comparison fits: exactly the outer train rows (whole shoes only)
-    for f in r.fits[:5]:
+    assert len(r.fits) == 5
+    for f in r.fits:
         assert len(f) == n_train and set(f["shoe_id"]) == r.train_shoes
-    assert len(r.fits) == 6  # + the MLP's inner preprocessor
     assert r.pcas and all(len(X) == n_train for X in r.pcas)
     assert len(r.ridges) == 1 and not (set(r.ridges[0]["shoe_id"]) & test_shoes)
     assert set(r.ridges[0]["shoe_id"]) >= r.train_shoes
@@ -445,25 +450,6 @@ def test_pipeline_split_is_shoe_disjoint_and_fits_train_only(spied_run):
     curve, bt = rep["betting"]["tc_edge_curve"], rep["betting"]["backtest"]
     assert sum(c["n_hands"] for c in curve) == bt["n_test_hands"]
     assert not list(r.art.glob(".staging-*"))
-
-
-def test_mlp_validation_is_hand_and_preprocessing_disjoint(spied_run):
-    r, rep = spied_run, spied_run.bundle.report
-    inner = r.fits[5]
-    split = rep["mlp"]["split"]
-    inner_shoes = set(inner["shoe_id"])
-    val_shoes = r.train_shoes - inner_shoes
-    assert split["by"] == "shoe_id" and inner_shoes < r.train_shoes and val_shoes
-    assert split["n_train_rows"] == len(inner) and split["n_val_rows"] == int(r.df["shoe_id"].isin(val_shoes).sum())
-    assert split["n_train_rows"] + split["n_val_rows"] == rep["dataset"]["n_train"]
-    tr_hands = set(inner["hand_id"])
-    val_hands = set(r.df.loc[r.df["shoe_id"].isin(val_shoes), "hand_id"])
-    assert not (tr_hands & val_hands)
-    # the served MLP uses the transform fitted on its own inner-train partition
-    mpre = r.bundle.mlp["pre"]
-    assert mpre.tc_median == pytest.approx(inner["true_count"].median())
-    mlp_rep = next(c for c in rep["classifiers"] if c["model_id"] == "mlp")
-    assert mlp_rep["train_samples"] == split["n_train_rows"]
 
 
 def test_reported_metrics_match_serving_path(spied_run):
@@ -495,7 +481,7 @@ def test_cancel_at_deploy_never_touches_live_artifacts(tmp_path):
                 assert self.request_cancel() is True  # cancel wins before begin_commit()
 
     with pytest.raises(Cancelled):
-        run_pipeline(PipelineParams(**{**FAST, "n_hands": 1000, "mlp_epochs": 1}), CancelAtDeploy("pipeline", {}), tmp_path)
+        run_pipeline(PipelineParams(**{**TINY, "n_hands": 1000}), CancelAtDeploy("pipeline", {}), tmp_path)
     assert (tmp_path / "blackjack_dataset.csv").read_text(encoding="utf-8") == "old-generation"
     assert not (tmp_path / "current.json").exists() and not (tmp_path / "generations").exists()
     assert not list(tmp_path.glob(".staging-*"))
@@ -540,7 +526,7 @@ def test_cancel_endpoint_reports_already_committing(client):
 def test_registry_publish_is_monotonic_under_racing_reload(tmp_path, monkeypatch):
     import backend.registry as reg_mod
     o = OptimalTable(20000, 1)
-    mk = lambda v: SimpleNamespace(version=v, optimal=o, betting=BetSizer(), maps={}, tables={})
+    mk = lambda v: SimpleNamespace(version=v, optimal=o, betting=BetSizer(), maps={}, tables={}, report={})
     old, new = mk("v3-20260101-000000-000"), mk("v3-20260101-000001-000")
     (tmp_path / "bundle.joblib").write_bytes(b"x")
     entered, release = threading.Event(), threading.Event()
@@ -559,6 +545,56 @@ def test_registry_publish_is_monotonic_under_racing_reload(tmp_path, monkeypatch
     release.set()
     t.join(5)
     assert reg.get().version == new.version
+
+
+def test_legacy_bundle_preserves_classical_models_and_kelly_on_reload(client, tmp_path):
+    # Recreate the previous pickle layout using the live estimators, policy tables and Ridge coefficients.
+    current = client.app_.state.registry.get().bundle
+    legacy_ids = ("qlearning", "mlp")
+    params = {**current.params, "q_episodes": 20000, "mlp_epochs": 5, "device": "cuda"}
+    report = copy.deepcopy(current.report)
+    report.update(schema_version=2, params=params, qlearning={"episodes": 20000}, mlp={"device": {"device": "cuda"}})
+    report["durations"].update(dict.fromkeys(legacy_ids, 0.5))
+    report["classifiers"].extend({"model_id": mid, "accuracy": 0.5} for mid in legacy_ids)
+    report["betting"].update(q_bet_hands=10000, q_values=[[1, 2, 3, 4]])
+    report["betting"]["backtest"].update(q_bet_ev_per_hand=0.01, q_bet_roi=0.01, q_bet_avg_mult=1)
+    for bucket in report["betting"]["tc_edge_curve"]:
+        bucket["q_bet_mult"] = 1
+    sizer = copy.copy(current.betting)
+    sizer.q, sizer.q_counts = np.ones((10, 4)), np.ones(10, int)
+    legacy = replace(current, params=params, report=report, betting=sizer,
+                     models={**current.models, **dict.fromkeys(legacy_ids, object())},
+                     tables={**current.tables, **dict.fromkeys(legacy_ids, current.tables["rf"])},
+                     maps={**current.maps, **dict.fromkeys(legacy_ids, current.maps["rf"])})
+    vars(legacy).update(q_table={"Q": np.ones((10, 3))}, mlp={"weights": [np.ones((12, 3))]},
+                        device_info={"device": "cuda"})
+    gen = tmp_path / "generations" / legacy.version
+    gen.mkdir(parents=True)
+    path = gen / "bundle.joblib"
+    joblib.dump(legacy, path)
+    before = path.read_bytes()
+    (tmp_path / "current.json").write_text(json.dumps({"version": legacy.version, "dir": f"generations/{legacy.version}"}),
+                                           encoding="utf-8")
+
+    app = create_app(tmp_path, autoload=False)
+    with TestClient(app) as c:
+        res = c.post("/api/models/reload")
+        assert res.status_code == 200
+        assert res.json()["bundle_version"] == current.version
+        assert [row["id"] for row in res.json()["models"] if row["available"]] == SERVED_MODELS
+        assert strict_json(c.get("/api/report")) == current.report
+        assert strict_json(c.get("/api/strategy/maps?models=rf,optimal")) == {
+            mid: current.maps[mid] for mid in ("rf", "optimal")
+        }
+    restored = app.state.registry.get().bundle
+    assert restored.params == current.params
+    assert restored.models.keys() == current.models.keys()
+    assert set(restored.tables) == set(current.tables) and set(restored.maps) == set(current.maps)
+    np.testing.assert_array_equal(restored.tables["rf"], current.tables["rf"])
+    assert restored.betting.ridge == current.betting.ridge and restored.betting.blend == current.betting.blend
+    assert restored.betting.predicted_edge(4, 3, 0.5) == current.betting.predicted_edge(4, 3, 0.5)
+    assert not hasattr(restored, "q_table") and not hasattr(restored.betting, "q")
+    assert path.read_bytes() == before
 
 
 def test_job_retention_bounded():
@@ -722,69 +758,12 @@ def test_svc_gamma_validation(client):
     assert PipelineParams(svc_gamma="auto").svc_gamma == "auto" and PipelineParams(svc_gamma=0.5).svc_gamma == 0.5
 
 
-def test_select_device_probe_failure_falls_back(monkeypatch):
-    import torch
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-
-    def boom(*a, **k):
-        raise RuntimeError("no kernel image is available")
-    monkeypatch.setattr(torch, "randn", boom)
-    dev, info = select_device("auto")
-    assert dev.type == "cpu" and info["device"] == "cpu" and "no kernel image" in info["fallback_reason"]
-    assert info["infer_device"] == "cpu"
-
-
-def test_mlp_cuda_runtime_error_retries_once_on_cpu(monkeypatch):
-    import torch
-    import backend.models as bm
-    real_sel, real_fit = bm.select_device, bm._fit_mlp
-
-    def fake_sel(req):
-        _, info = real_sel("cpu")
-        info.update(device="cuda", device_name="Fake GPU")
-        return torch.device("cuda"), info
-    calls, logs = [], []
-
-    def fit(device, *a, **k):
-        calls.append(device.type)
-        if device.type == "cuda":
-            raise RuntimeError("CUDA error: an illegal memory access")
-        return real_fit(device, *a, **k)
-    monkeypatch.setattr(bm, "select_device", fake_sel)
-    monkeypatch.setattr(bm, "_fit_mlp", fit)
-    rng = np.random.default_rng(0)
-    X, y = rng.normal(size=(200, 12)).astype(np.float32), rng.integers(0, 3, 200)
-    mlp, curve, info = bm.train_mlp(X[:180], y[:180], X[180:], y[180:], PipelineParams(mlp_epochs=1),
-                                    log=lambda *a: logs.append(a))
-    assert calls == ["cuda", "cpu"] and len(logs) == 1
-    assert info["device"] == "cpu" and "CUDA 학습 실패" in info["fallback_reason"] and info["infer_device"] == "cpu"
-    assert len(curve) == 1 and mlp["arch"][0] == 12
-
-
-# ------------------------------------------------------------------ bet sizing objective / curve
-def test_q_bet_utility_and_exact_update():
-    assert KAPPA == 0.0015
-    assert _utility(8, 1.0) == pytest.approx(8 - 0.0015 * 64, abs=1e-15)   # win: 7.904
-    assert _utility(8, -1.0) == pytest.approx(-8 - 0.0015 * 64, abs=1e-15)  # loss: -8.096
-    assert _utility(8, 0.0) == 0.0                                          # push
-    assert _utility(1, 1.5) == pytest.approx(1.5 - 0.0015 * 2.25, abs=1e-15)
-    m = np.array([1, 2, 4, 8], dtype=float)
-    q0 = prior_q()
-    tcs = np.arange(-4, 6)
-    np.testing.assert_allclose(q0, m[None] * prior_edge(tcs)[:, None] - KAPPA * m[None] ** 2 * ER2, atol=1e-15)
-    Q, n = train_q_bet(np.array([0.2, 0.4]), np.array([1.0, -1.0]))  # both land in bucket TC 0 (index 4)
-    exp = q0[4] + (_utility(m, 1.0) - q0[4]) / (Q_PRIOR_N + 1)
-    exp = exp + (_utility(m, -1.0) - exp) / (Q_PRIOR_N + 2)
-    np.testing.assert_allclose(Q[4], exp, rtol=0, atol=1e-15)
-    assert n[4] == 2 and n.sum() == 2
-    np.testing.assert_array_equal(np.delete(Q, 4, 0), np.delete(q0, 4, 0))
-
-
+# ------------------------------------------------------------------ bet sizing curve
 def test_tc_curve_on_test_hands_with_empty_bucket():
     o = OptimalTable(20000, 111)
     _, hands = generate(1000, o, seed=111)
     test = hands.iloc[::5]
-    rep = betting_report(BetSizer(), test, 0.0, 0)
+    rep = betting_report(BetSizer(), test, 0.0)
     curve = rep["tc_edge_curve"]
     assert sum(c["n_hands"] for c in curve) == rep["backtest"]["n_test_hands"] == len(test)
     empty = [c for c in curve if c["n_hands"] == 0]
@@ -814,7 +793,7 @@ def test_generation_pointer_crash_keeps_previous_generation(tmp_path, monkeypatc
     """#8: a crash at the single pointer commit leaves generation A complete, consistent and live."""
     import os
     from pathlib import Path
-    small = PipelineParams(**{**FAST, "n_hands": 1000, "mlp_epochs": 1})
+    small = PipelineParams(**{**TINY, "n_hands": 1000})
     a, _ = run_pipeline(small, Job("pipeline", {}), tmp_path)
     ptr = json.loads((tmp_path / "current.json").read_text(encoding="utf-8"))
     assert ptr == {"version": a.version, "dir": f"generations/{a.version}"}
@@ -843,7 +822,7 @@ def test_generation_pointer_crash_keeps_previous_generation(tmp_path, monkeypatc
     assert json.loads(json.dumps(b.report)) == rep
     assert rep["dataset"]["csv_path"] == f"artifacts/generations/{a.version}/blackjack_dataset.csv"
     assert len(pd.read_csv(gen / "blackjack_dataset.csv")) == rep["dataset"]["n_rows"]
-    assert rep["schema_version"] == 2
+    assert rep["schema_version"] == 3
 
 
 def test_prune_generations_keeps_latest_three_and_active(tmp_path):
@@ -937,23 +916,19 @@ def test_mutations_require_expected_revision(client):
     assert len(cur["player"]["cards"]) == 2 and cur["revision"] == rev
 
 
-def test_mlp_missing_count_uses_inner_median():
-    """#3: NaN true_count is imputed with mlp['pre'].tc_median for the MLP, the outer median otherwise."""
+def test_missing_count_uses_train_median():
     from backend.policies import TABLE_SHAPE
     tab = np.zeros(TABLE_SHAPE, np.float32)
     tab[..., 0] = 1  # stand everywhere ...
     tab[:, :, :, :, 5] = [0, 1, 0]  # ... except TC bucket -1 -> hit
     b = SimpleNamespace(version="v", optimal=OptimalTable(20000, 1), betting=BetSizer(), maps={},
-                        tables={"mlp": tab, "rf": tab.copy()}, params={"seed": 1},
-                        preprocessor=SimpleNamespace(tc_median=0.2),       # rounds to bucket 0
-                        mlp={"pre": SimpleNamespace(tc_median=-0.8)})       # rounds to bucket -1
+                        tables={"rf": tab}, params={"seed": 1},
+                        preprocessor=SimpleNamespace(tc_median=-0.8))  # rounds to bucket -1
     pol = Policies(None, b)
-    assert pol.action("mlp", 12, False, 6, 2, None, True) == 1
-    assert pol.action("rf", 12, False, 6, 2, None, True) == 0
+    assert pol.action("rf", 12, False, 6, 2, None, True) == 1
     df = pd.DataFrame({"player_total": [12], "hand_type": ["hard"], "dealer_up": [6], "num_cards": [2],
                        "true_count": [np.nan], "can_double": [1]})
-    assert pol.proba_frame("mlp", df).argmax(1).tolist() == [1]
-    assert pol.proba_frame("rf", df).argmax(1).tolist() == [0]
+    assert pol.proba_frame("rf", df).argmax(1).tolist() == [1]
 
 
 def test_scaler_comparison_matches_deployed_models(spied_run):
@@ -963,7 +938,7 @@ def test_scaler_comparison_matches_deployed_models(spied_run):
     clf = {c["model_id"]: c for c in rep["classifiers"]}
     assert comp["knn_accuracy"] == clf["knn"]["accuracy"]
     assert comp["logistic_accuracy"] == clf["logistic"]["accuracy"]
-    assert rep["schema_version"] == 2
+    assert rep["schema_version"] == 3
     assert all(c["predict_ms_per_1k"] > 0 for c in rep["classifiers"])
 
 
@@ -1051,7 +1026,7 @@ def test_arena_eleventh_player_hit_retires_and_counts_all_exposed_cards(client, 
 def test_prune_oserror_does_not_abort_publish_after_pointer_commit(tmp_path, monkeypatch):
     """#8: an OSError during best-effort pruning after pointer commit must not escape or prevent publish()."""
     from pathlib import Path
-    small = PipelineParams(**{**FAST, "n_hands": 1000, "mlp_epochs": 1})
+    small = PipelineParams(**{**TINY, "n_hands": 1000})
     real_iterdir = Path.iterdir
     def boom_on_gens(self):
         if self.name == "generations":

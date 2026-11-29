@@ -12,7 +12,7 @@ import { money, pct, signedMoney, signedPct } from "../../lib/format";
 import { BET_POLICY_KO, MODEL_COLORS, MODEL_IDS, MODEL_NAMES } from "../../lib/modelMeta";
 import { Badge, ChartBox, EmptyState, MoreToggle, Panel, ProgressBar, SectionTitle, Segmented, Select, Slider, Toggle, axisProps, chartTooltipStyle } from "../common/ui";
 
-const DEFAULT_MODELS: ModelId[] = ["random", "simple17", "logistic", "knn", "svc", "rf", "qlearning", "mlp", "optimal"];
+const DEFAULT_MODELS: ModelId[] = ["random", "simple17", "logistic", "knn", "svc", "rf", "optimal"];
 
 function ArenaForm({ p, setP, available, nModels, running, onRun, onCancel, starting }: {
   p: ArenaParams; setP: (p: ArenaParams) => void; available: Set<ModelId>; nModels: number; running: boolean; onRun: () => void; onCancel: () => void; starting: boolean;
@@ -24,7 +24,7 @@ function ArenaForm({ p, setP, available, nModels, running, onRun, onCancel, star
     <Panel title="대결 설정" icon={<Swords size={16} />} subtitle="공통 난수(CRN)로 모든 모델이 동일한 카드를 받습니다">
       <div className="space-y-3">
         <Segmented<BetPolicy> value={p.bet_policy} onChange={(v) => setP({ ...p, bet_policy: v })} disabled={locked}
-          options={[{ value: "flat", label: "고정 베팅" }, { value: "ml_kelly", label: "ML 켈리" }, { value: "q_bet", label: "Q-러닝" }]} />
+          options={[{ value: "flat", label: "고정 베팅" }, { value: "ml_kelly", label: "ML 켈리" }]} />
         {running
           ? <button onClick={onCancel} className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-lose/90 px-4 py-3 text-sm font-bold text-white"><Square size={14} />취소</button>
           : <button onClick={onRun} disabled={starting || nModels === 0} className="btn-gold flex w-full items-center justify-center gap-1.5 rounded-xl px-5 py-3 text-base font-black disabled:opacity-40">
@@ -69,7 +69,7 @@ function ArenaForm({ p, setP, available, nModels, running, onRun, onCancel, star
         <div className="flex flex-wrap items-center gap-4 rounded-xl border border-gold-500/20 bg-black/25 px-3 py-2.5">
           <span className="text-xs font-bold text-stone-200">베팅 정책</span>
           <Select<BetPolicy> value={p.bet_policy} onChange={(v) => setP({ ...p, bet_policy: v })}
-            options={[{ value: "flat", label: "고정 베팅 (Flat)" }, { value: "ml_kelly", label: "ML 켈리 동적 베팅 (1×~8×)" }, { value: "q_bet", label: "Q-러닝 동적 베팅 (1×~8×)" }]} />
+            options={[{ value: "flat", label: "고정 베팅 (Flat)" }, { value: "ml_kelly", label: "ML 켈리 동적 베팅 (1×~8×)" }]} />
           <Toggle checked={p.apply_dynamic_to_optimal} disabled={p.bet_policy === "flat"} onChange={(v) => setP({ ...p, apply_dynamic_to_optimal: v })}
             label={<span className="text-xs">최적 기본 전략에도 동적 베팅 적용</span>} />
           <p className="w-full text-[11px] text-stone-500">

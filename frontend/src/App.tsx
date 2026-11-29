@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { BarChart3, Cpu, FlaskConical, Spade, Swords, Volume2, VolumeX } from "lucide-react";
+import { BarChart3, FlaskConical, Server, Spade, Swords, Volume2, VolumeX } from "lucide-react";
 import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 import { AIArena } from "./components/arena/AIArena";
 import { AnalyticsDashboard } from "./components/analytics/AnalyticsDashboard";
@@ -42,9 +42,9 @@ function Header({ tab, setTab }: { tab: TabId; setTab: (t: TabId) => void }) {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2">
-          <span className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold lg:flex ${sys?.cuda_available ? "border-win/40 text-win" : "border-stone-600 text-stone-400"}`}
-            title={sys ? `Python ${sys.python} · sklearn ${sys.sklearn} · torch ${sys.torch ?? "없음"}` : "백엔드 연결 대기"}>
-            <Cpu size={13} />{sys ? (sys.cuda_available ? sys.cuda_device_name ?? "CUDA" : "CPU 전용") : "연결 중…"}
+          <span className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold lg:flex ${sys ? "border-win/40 text-win" : "border-stone-600 text-stone-400"}`}
+            title={sys ? `Python ${sys.python} · scikit-learn ${sys.sklearn}` : "백엔드 연결 대기"}>
+            <Server size={13} />{sys ? "백엔드 연결" : "연결 중…"}
           </span>
           <span className={`hidden rounded-full border px-2.5 py-1 font-mono text-[11px] sm:inline ${bundleReady ? "border-gold-500/40 text-gold-300" : "border-stone-700 text-stone-500"}`}>
             {models?.bundle_version ?? "번들 없음"}

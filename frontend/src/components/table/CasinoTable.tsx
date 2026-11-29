@@ -2,7 +2,7 @@ import { AnimatePresence, animate, motion } from "framer-motion";
 import { BrainCircuit, CircleDollarSign, Loader2, RefreshCw, RotateCcw, Shuffle, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, errMsg, isConflict } from "../../api/client";
-import type { Action, Advice, BetAdvice, BetPolicy, GameState, ModelId, Outcome } from "../../api/types";
+import type { Action, Advice, BetAdvice, GameState, ModelId, Outcome } from "../../api/types";
 import { useModels } from "../../context/ModelsContext";
 import { useGameSession } from "../../hooks/useGameSession";
 import { useHotkeys } from "../../hooks/useHotkeys";
@@ -72,7 +72,6 @@ export function CasinoTable() {
   const [betAdvice, setBetAdvice] = useState<{ key: string; data: BetAdvice } | null>(null);
   const [betLoading, setBetLoading] = useState(false);
   const [betError, setBetError] = useState<string | null>(null);
-  const [policy, setPolicy] = useState<BetPolicy>("ml_kelly");
   const [baseUnit, setBaseUnit] = useState(10);
 
   const [ap, setAp] = useState<AutopilotSettings>({ on: false, speed: 1.5, betMode: "flat" });
@@ -99,7 +98,7 @@ export function CasinoTable() {
   const handKey = state ? `${state.round}-${state.player.cards.length}` : "";
   // Cached advice is only valid for the exact session/hand/bundle (and bet settings) it was fetched for.
   const adviceKey = state ? `${state.session_id}:${handKey}:${bundleVersion ?? ""}` : "";
-  const betKey = state ? `${state.session_id}:${state.round}:${state.shoe.dealt}:${policy}:${baseUnit}:${state.bankroll}:${bundleVersion ?? ""}` : "";
+  const betKey = state ? `${state.session_id}:${state.round}:${state.shoe.dealt}:${baseUnit}:${state.bankroll}:${bundleVersion ?? ""}` : "";
 
   // If the selected model disappears (e.g. new bundle without it), fall back to optimal.
   useEffect(() => {
@@ -270,7 +269,7 @@ export function CasinoTable() {
     let cancelled = false;
     const key = betKey;
     setBetLoading(true);
-    api.betAdvice(state.session_id, baseUnit, policy)
+    api.betAdvice(state.session_id, baseUnit, "ml_kelly")
       .then((b) => {
         if (cancelled) return;
         if (b.bundle_version !== bundleVersion) { noteBundleVersion(b.bundle_version); return; } // stays stale → Apply disabled
@@ -461,7 +460,7 @@ export function CasinoTable() {
         {coachOn && (
           <CoachHUD phase={phase} advice={advice?.key === adviceKey ? advice.data : null} adviceError={adviceError?.key === adviceKey ? adviceError.msg : null}
             selected={selected} setSelected={setSelected}
-            betAdvice={currentBetAdvice} betStale={betStale} betLoading={betLoading} betError={betError} policy={policy} setPolicy={setPolicy}
+            betAdvice={currentBetAdvice} betStale={betStale} betLoading={betLoading} betError={betError}
             baseUnit={baseUnit} setBaseUnit={setBaseUnit} autopilot={ap.on} trueCount={state.shoe.true_count} />
         )}
         <SessionStats state={state} />

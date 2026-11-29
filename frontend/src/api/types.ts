@@ -17,29 +17,14 @@ export interface ApiErrorBody {
 }
 
 // ---------- 3.1 Shared ----------
-export type ModelId = "random" | "simple17" | "optimal" | "logistic" | "knn" | "svc" | "rf" | "qlearning" | "mlp";
+export type ModelId = "random" | "simple17" | "optimal" | "logistic" | "knn" | "svc" | "rf";
 export type Action = "stand" | "hit" | "double"; // §8.1: 0=stand, 1=hit, 2=double
-export type BetPolicy = "flat" | "ml_kelly" | "q_bet";
+export type BetPolicy = "flat" | "ml_kelly";
 export type BetMultiplier = 1 | 2 | 4 | 8;
 
 export interface SystemInfo {
   python: string;
   sklearn: string;
-  torch: string | null;
-  cuda_available: boolean;
-  cuda_device_name: string | null;
-  cuda_version: string | null;
-}
-
-export interface DeviceInfo {
-  requested: "auto" | "cuda" | "cpu";
-  device: "cuda" | "cpu";
-  device_name: string;
-  torch_version: string;
-  cuda_version: string | null;
-  fallback_reason: string | null;
-  train_seconds: number;
-  infer_device: "cpu";
 }
 
 export interface StrategyGrid {
@@ -75,7 +60,7 @@ export interface HealthResponse {
 export interface ModelInfo {
   id: ModelId;
   name_ko: string;
-  kind: "baseline" | "oracle" | "sklearn" | "rl" | "torch";
+  kind: "baseline" | "oracle" | "sklearn";
   available: boolean;
   test_accuracy: number | null;
   agreement_with_optimal: number | null;
@@ -85,9 +70,8 @@ export interface ModelInfo {
 export interface ModelsInfo {
   bundle_version: string | null;
   trained_at: string | null;
-  device: DeviceInfo | null;
   system: SystemInfo;
-  models: ModelInfo[]; // always all 9, in ModelId order
+  models: ModelInfo[]; // all supported models, in ModelId order
 }
 
 // ---------- 3.3 Pipeline & jobs ----------
@@ -106,14 +90,6 @@ export interface PipelineParams {
   svc_max_samples: number;
   rf_n_estimators: number;
   rf_max_depth: number | null;
-  q_episodes: number;
-  q_alpha: number;
-  q_epsilon: number;
-  mlp_epochs: number;
-  mlp_hidden: number;
-  mlp_lr: number;
-  mlp_batch: number;
-  device: "auto" | "cuda" | "cpu";
 }
 
 export interface ParamBounds {
@@ -136,8 +112,6 @@ export type StageId =
   | "pca"
   | "regression"
   | "classifiers"
-  | "qlearning"
-  | "mlp"
   | "betting"
   | "evaluate"
   | "deploy";
@@ -183,7 +157,6 @@ export interface JobStatus {
 export interface PipelineSummary {
   bundle_version: string;
   total_seconds: number;
-  device: DeviceInfo;
   headline: { model_id: ModelId; accuracy: number; agreement_with_optimal: number }[];
 }
 
@@ -224,8 +197,6 @@ export interface BettingReport {
   blend_weight: number;
   slope_se: number;
   prior_slope: number;
-  q_bet_hands: number;
-  q_values: number[][];
   tc_edge_curve: {
     tc_bucket: number;
     n_hands: number;
@@ -233,17 +204,13 @@ export interface BettingReport {
     win_rate: number | null;
     predicted_edge: number;
     ml_kelly_mult: BetMultiplier;
-    q_bet_mult: BetMultiplier;
   }[];
   backtest: {
     flat_ev_per_hand: number;
     ml_kelly_ev_per_hand: number;
-    q_bet_ev_per_hand: number;
     flat_roi: number;
     ml_kelly_roi: number;
-    q_bet_roi: number;
     ml_kelly_avg_mult: number;
-    q_bet_avg_mult: number;
     n_test_hands: number;
   };
 }
@@ -314,13 +281,6 @@ export interface PipelineReport {
   };
   classifiers: ClassifierReport[];
   baselines: { model_id: ModelId; accuracy: number; agreement_with_optimal: number }[];
-  qlearning: { episodes: number; states_visited: number; curve: { episode: number; avg_reward: number; epsilon: number }[] };
-  mlp: {
-    device: DeviceInfo;
-    curve: { epoch: number; train_loss: number; val_loss: number; val_accuracy: number }[];
-    /** Inner train/validation split of the MLP, by shoe (mirrors backend/pipeline.py). */
-    split?: { by: "shoe_id"; n_train_shoes: number; n_val_shoes: number; n_train_rows: number; n_val_rows: number };
-  };
   betting: BettingReport;
 }
 
@@ -501,6 +461,5 @@ export interface BetAdvice {
   recommended_multiplier: BetMultiplier;
   recommended_bet: number;
   ml_kelly: { multiplier: BetMultiplier; bet: number; predicted_edge: number };
-  q_bet: { multiplier: BetMultiplier; bet: number };
   reason_ko: string;
 }
