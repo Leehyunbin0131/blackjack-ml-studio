@@ -1,26 +1,26 @@
-// ParamForm · StageTimeline · LogConsole · DeviceCard · RunSummary
+// ParamForm · StageTimeline · LogConsole · RunSummary
 import { motion } from "framer-motion";
-import { BarChart3, CheckCircle2, Circle, CircleSlash, Cpu, Gauge, Loader2, Spade, Terminal, XCircle, Zap } from "lucide-react";
+import { BarChart3, CheckCircle2, Circle, CircleSlash, Gauge, Loader2, Spade, Terminal, XCircle } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import type { DeviceInfo, JobLog, JobStage, ParamBounds, PipelineParams, PipelineSummary, StageId, SystemInfo } from "../../api/types";
+import type { JobLog, JobStage, ParamBounds, PipelineParams, PipelineSummary, StageId } from "../../api/types";
 import { useModels } from "../../context/ModelsContext";
 import { audio } from "../../lib/audio";
 import { pct, secs } from "../../lib/format";
 import { MODEL_COLORS, MODEL_NAMES } from "../../lib/modelMeta";
-import { Badge, ProgressBar, Segmented } from "../common/ui";
+import { ProgressBar, Segmented } from "../common/ui";
 
 export const STAGE_LABELS: Record<StageId, string> = {
   optimal: "최적 전략 계산(몬테카를로)", generate: "데이터 생성", preprocess: "전처리(결측치·인코딩)", scaling: "스케일러 비교",
-  pca: "PCA 차원 축소", regression: "선형 회귀", classifiers: "분류 모델 학습", qlearning: "Q-러닝", mlp: "PyTorch MLP",
+  pca: "PCA 차원 축소", regression: "선형 회귀", classifiers: "분류 모델 학습",
   betting: "동적 베팅 모델 학습", evaluate: "평가·전략 맵", deploy: "핫스왑 배포",
 };
 export const STAGE_ORDER = Object.keys(STAGE_LABELS) as StageId[];
 
-/** The 12 stages aggregated into 4 user-facing milestones. */
+/** Pipeline stages grouped into four milestones. */
 export const MILESTONES: { label: string; ids: StageId[] }[] = [
   { label: "1. 데이터 생성", ids: ["optimal", "generate"] },
   { label: "2. 전처리·분석", ids: ["preprocess", "scaling", "pca"] },
-  { label: "3. AI 모델 학습", ids: ["regression", "classifiers", "qlearning", "mlp", "betting"] },
+  { label: "3. AI 모델 학습", ids: ["regression", "classifiers", "betting"] },
   { label: "4. 평가·자동 적용", ids: ["evaluate", "deploy"] },
 ];
 
@@ -71,22 +71,12 @@ const META: Record<Key, { label: string; help?: string }> = {
   svc_max_samples: { label: "SVC 최대 학습 샘플", help: "SVC 학습에 쓸 최대 표본 수 (속도 제한용)" },
   rf_n_estimators: { label: "랜덤 포레스트 트리 수", help: "숲을 이루는 결정 트리 개수 — 많을수록 안정적" },
   rf_max_depth: { label: "랜덤 포레스트 최대 깊이", help: "각 트리의 최대 깊이 — 없음이면 제한 없이 성장" },
-  q_episodes: { label: "Q-러닝 에피소드", help: "강화학습 에이전트가 플레이할 게임 수" },
-  q_alpha: { label: "Q-러닝 학습률 α", help: "새 경험을 Q값에 반영하는 비율" },
-  q_epsilon: { label: "Q-러닝 탐색률 ε", help: "학습 중 무작위로 탐색할 확률" },
-  mlp_epochs: { label: "MLP 에폭", help: "전체 학습 데이터를 반복 학습하는 횟수" },
-  mlp_hidden: { label: "MLP 은닉 유닛", help: "은닉층 뉴런 수 — 클수록 표현력 증가" },
-  mlp_lr: { label: "MLP 학습률", help: "경사하강법 한 걸음의 크기" },
-  mlp_batch: { label: "MLP 배치 크기", help: "한 번에 학습하는 표본 수" },
-  device: { label: "학습 디바이스", help: "PyTorch MLP를 학습할 장치 (GPU 가능 시 CUDA)" },
 };
 
 export const GROUPS: { title: string; keys: Key[] }[] = [
   { title: "데이터 생성", keys: ["seed", "n_hands", "behavior_epsilon", "missing_rate", "dealer_rollouts"] },
   { title: "전처리 · 분할", keys: ["test_size", "scaler"] },
   { title: "분류 모델 (scikit-learn)", keys: ["logreg_C", "knn_k", "svc_C", "svc_gamma", "svc_max_samples", "rf_n_estimators", "rf_max_depth"] },
-  { title: "강화학습 (Q-러닝)", keys: ["q_episodes", "q_alpha", "q_epsilon"] },
-  { title: "딥러닝 (PyTorch MLP)", keys: ["mlp_epochs", "mlp_hidden", "mlp_lr", "mlp_batch"] },
 ];
 
 const fmtNum = (v: number) => (Math.abs(v) >= 1000 ? v.toLocaleString("ko-KR") : Math.abs(v) < 0.01 && v !== 0 ? v.toExponential(1) : String(+v.toFixed(4)));
@@ -171,23 +161,6 @@ export function ParamForm({ params, bounds, set, disabled }: { params: PipelineP
   );
 }
 
-export function DeviceSelector({ value, onChange, system, disabled }: { value: PipelineParams["device"]; onChange: (d: PipelineParams["device"]) => void; system?: SystemInfo; disabled?: boolean }) {
-  return (
-    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gold-500/20 bg-black/30 px-3 py-2.5">
-      <span className="flex items-center gap-1.5 text-xs font-bold text-stone-200"><Cpu size={14} className="text-gold-400" />학습 디바이스</span>
-      <Segmented value={value} onChange={onChange} disabled={disabled} options={[{ value: "auto", label: "자동(auto)" }, { value: "cuda", label: "CUDA GPU" }, { value: "cpu", label: "CPU" }]} />
-      {system ? (
-        <Badge color={system.cuda_available ? "#34D399" : "#94A3B8"}>
-          {system.cuda_available ? <Zap size={11} /> : <Cpu size={11} />}
-          {system.cuda_available ? `감지됨: ${system.cuda_device_name ?? "CUDA"} · CUDA ${system.cuda_version ?? "?"}` : "CUDA 미감지 · CPU 사용"}
-        </Badge>
-      ) : <Badge color="#94A3B8">시스템 정보 확인 중…</Badge>}
-      {system && <span className="text-[10px] text-stone-500">Python {system.python} · scikit-learn {system.sklearn} · torch {system.torch ?? "미설치"}</span>}
-      {value === "cuda" && system && !system.cuda_available && <span className="text-[11px] text-amber-300">CUDA를 사용할 수 없어 CPU로 대체됩니다.</span>}
-    </div>
-  );
-}
-
 const STATE_ICON: Record<JobStage["state"], ReactNode> = {
   pending: <Circle size={16} className="text-stone-600" />,
   running: <Loader2 size={16} className="animate-spin text-gold-400" />,
@@ -244,40 +217,6 @@ export function LogConsole({ logs, running }: { logs: JobLog[]; running: boolean
   );
 }
 
-export function DeviceCard({ d, title = "PyTorch 학습 디바이스" }: { d?: DeviceInfo | null; title?: string }) {
-  if (!d) {
-    return (
-      <div className="rounded-xl border border-stone-600/50 bg-black/25 p-3">
-        <div className="text-[11px] text-stone-400">{title}</div>
-        <div className="text-sm font-bold text-stone-300">디바이스 정보 없음</div>
-      </div>
-    );
-  }
-  const gpu = d.device === "cuda";
-  return (
-    <div className={`rounded-xl border p-3 ${gpu ? "border-win/40 bg-win/5" : "border-stone-600/50 bg-black/25"}`}>
-      <div className="flex items-center gap-2">
-        <div className={`grid h-9 w-9 place-items-center rounded-lg ${gpu ? "bg-win/15 text-win" : "bg-stone-700/40 text-stone-300"}`}>{gpu ? <Zap size={18} /> : <Cpu size={18} />}</div>
-        <div className="min-w-0">
-          <div className="text-[11px] text-stone-400">{title}</div>
-          <div className="truncate text-sm font-bold text-ivory">{gpu ? "CUDA" : "CPU"} · {d.device_name || "알 수 없음"}</div>
-        </div>
-        <div className="ml-auto text-right">
-          <div className="text-[10px] text-stone-400">학습 시간</div>
-          <div className="font-mono text-sm font-bold text-gold-300">{secs(d.train_seconds)}</div>
-        </div>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
-        <Badge color="#94A3B8">요청: {d.requested}</Badge>
-        <Badge color="#94A3B8">torch {d.torch_version}</Badge>
-        {d.cuda_version && <Badge color="#34D399">CUDA {d.cuda_version}</Badge>}
-        <Badge color="#22D3EE">추론: {d.infer_device.toUpperCase()}</Badge>
-      </div>
-      {d.fallback_reason && <p className="mt-2 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">⚠ {d.fallback_reason}</p>}
-    </div>
-  );
-}
-
 export function RunSummary({ s }: { s: PipelineSummary }) {
   const { goTab } = useModels();
   return (
@@ -288,7 +227,7 @@ export function RunSummary({ s }: { s: PipelineSummary }) {
         <div>
           <div className="text-[11px] font-bold tracking-[0.25em] text-gold-400">학습 완료 · 핫스왑 배포됨</div>
           <div className="font-display text-2xl font-black gold-text">{s.bundle_version}</div>
-          <div className="mt-1 text-xs text-stone-300">총 소요 {secs(s.total_seconds)} · {s.device.device.toUpperCase()} ({s.device.device_name})</div>
+          <div className="mt-1 text-xs text-stone-300">총 소요 {secs(s.total_seconds)}</div>
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
           <button className="btn-gold flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold" onClick={() => { audio.play("click"); goTab("analytics"); }}><BarChart3 size={15} />데이터·지표 시각화</button>

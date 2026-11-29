@@ -1,4 +1,4 @@
-"""CLI: python pipeline.py [--n-hands 5000 --q-episodes 20000 --mlp-epochs 5 --seed 42 ...]"""
+"""CLI: python pipeline.py [--n-hands 5000 --seed 42 ...]"""
 import argparse
 import sys
 import typing
@@ -32,10 +32,7 @@ def main(argv=None) -> int:
     job = Job("pipeline", params.model_dump(), echo=True)
     kw = {"directory": out} if out else {}
     _, summary = run_pipeline(params, job, **kw)
-    d = summary["device"]
-    print(f"\n장치: {d['device']} · {d['device_name']} · MLP 학습 {d['train_seconds']:.2f}s"
-          + (f" · 대체 사유: {d['fallback_reason']}" if d["fallback_reason"] else ""))
-    print(f"번들: {summary['bundle_version']} · 총 {summary['total_seconds']:.1f}s")
+    print(f"\n번들: {summary['bundle_version']} · 총 {summary['total_seconds']:.1f}s")
     print(f"활성 세대: {summary['generation_dir']} (current.json)")
     print(f"{'model':<10} {'accuracy':>9} {'agreement':>10}")
     for h in summary["headline"]:
@@ -46,8 +43,7 @@ def main(argv=None) -> int:
     rg, bt = summary["regression"], summary["backtest"]
     print(f"회귀(p_win_stand): RMSE {rg['rmse']:.4f} · MAE {rg['mae']:.4f} · R² {rg['r2_test']:.4f}")
     print(f"베팅 백테스트({bt['n_test_hands']:,} 테스트 핸드): 고정 {bt['flat_ev_per_hand']:+.4f} · "
-          f"ML 켈리 {bt['ml_kelly_ev_per_hand']:+.4f} ({bt['ml_kelly_avg_mult']:.2f}배) · "
-          f"Q-베팅 {bt['q_bet_ev_per_hand']:+.4f} ({bt['q_bet_avg_mult']:.2f}배) 단위/핸드")
+          f"ML 켈리 {bt['ml_kelly_ev_per_hand']:+.4f} ({bt['ml_kelly_avg_mult']:.2f}배) 단위/핸드")
     return 0
 
 

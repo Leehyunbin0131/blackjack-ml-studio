@@ -13,12 +13,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .betting import recommended_bet
+from .betting import BetPolicy, recommended_bet
 from .blackjack import MIN_BET, Shoe, card_stream, hilo, play_hand
 from .models import NAME_KO
 
-ModelId = Literal["random", "simple17", "optimal", "logistic", "knn", "svc", "rf", "qlearning", "mlp"]
-DEFAULT_MODELS = ["random", "simple17", "logistic", "knn", "svc", "rf", "qlearning", "mlp", "optimal"]
+ModelId = Literal["random", "simple17", "optimal", "logistic", "knn", "svc", "rf"]
+DEFAULT_MODELS = ["random", "simple17", "logistic", "knn", "svc", "rf", "optimal"]
 WIN = ("blackjack", "win", "dealer_bust")
 LOSS = ("lose", "bust", "dealer_blackjack")
 
@@ -30,7 +30,7 @@ class ArenaParams(BaseModel):
     bankroll: float = Field(1000, ge=10, le=1_000_000)
     seed: int = Field(42, ge=0, le=2_147_483_647)
     models: list[ModelId] = Field(default_factory=lambda: list(DEFAULT_MODELS), min_length=1)
-    bet_policy: Literal["flat", "ml_kelly", "q_bet"] = "flat"
+    bet_policy: BetPolicy = "flat"
     apply_dynamic_to_optimal: bool = False
 
 

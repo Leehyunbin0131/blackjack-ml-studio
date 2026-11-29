@@ -12,10 +12,9 @@ export function BettingAnalysis({ b }: { b: BettingReport }) {
   const rc = b.ridge_coef;
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <StatTile label="고정 베팅 EV/핸드" value={signed(bt.flat_ev_per_hand, 4)} sub={`ROI ${signedPct(bt.flat_roi)}`} tone={bt.flat_ev_per_hand >= 0 ? "win" : "lose"} />
         <StatTile label="ML 켈리 EV/핸드" value={signed(bt.ml_kelly_ev_per_hand, 4)} sub={`평균 ${bt.ml_kelly_avg_mult.toFixed(2)}× · ROI ${signedPct(bt.ml_kelly_roi)}`} tone={bt.ml_kelly_ev_per_hand >= 0 ? "win" : "lose"} />
-        <StatTile label="Q-러닝 EV/핸드" value={signed(bt.q_bet_ev_per_hand, 4)} sub={`평균 ${bt.q_bet_avg_mult.toFixed(2)}× · ROI ${signedPct(bt.q_bet_roi)}`} tone={bt.q_bet_ev_per_hand >= 0 ? "win" : "lose"} />
         <StatTile label="Ridge TC 기울기" value={signed(rc.true_count, 4)} sub={`절편 ${signed(rc.intercept, 4)}`} tone="gold" />
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
@@ -38,7 +37,7 @@ export function BettingAnalysis({ b }: { b: BettingReport }) {
             </ResponsiveContainer>
           </ChartBox>
         </Panel>
-        <Panel title="베팅 배수 정책 비교" subtitle="ML 켈리(Ridge 엣지 → 분수 켈리) vs Q-러닝 베팅 사이저 · 1× / 2× / 4× / 8×" icon={<Coins size={16} />}>
+        <Panel title="트루 카운트별 ML 켈리 베팅 배수" subtitle="예측 엣지에 따라 1×, 2×, 4×, 8×를 적용합니다." icon={<Coins size={16} />}>
           <ChartBox h={320}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={curve} margin={{ top: 8, right: 8, left: -14, bottom: 4 }}>
@@ -46,9 +45,7 @@ export function BettingAnalysis({ b }: { b: BettingReport }) {
                 <XAxis dataKey="tc" {...axisProps} />
                 <YAxis {...axisProps} ticks={[0, 1, 2, 4, 8]} domain={[0, 8]} tickFormatter={(v: number) => `${v}×`} />
                 <Tooltip {...chartTooltipStyle} cursor={{ fill: "#ffffff08" }} formatter={(v) => `${v}×`} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="ml_kelly_mult" name="ML 켈리" fill="#D4AF37" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="q_bet_mult" name="Q-러닝" fill="#F43F5E" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </ChartBox>
@@ -59,7 +56,7 @@ export function BettingAnalysis({ b }: { b: BettingReport }) {
           <table className="w-full whitespace-nowrap text-xs">
             <thead className="text-[11px] text-stone-400"><tr className="border-b border-white/5">
               <th className="px-3 py-2 text-left">TC</th><th className="px-2 text-right">핸드 수</th><th className="px-2 text-right">실측 EV</th><th className="px-2 text-right">승률</th>
-              <th className="px-2 text-right">예측 엣지</th><th className="px-2 text-right">ML 켈리</th><th className="px-3 text-right">Q-러닝</th>
+              <th className="px-2 text-right">예측 엣지</th><th className="px-3 text-right">ML 켈리</th>
             </tr></thead>
             <tbody>
               {curve.map((c) => (
@@ -69,8 +66,7 @@ export function BettingAnalysis({ b }: { b: BettingReport }) {
                   <td className={`px-2 text-right font-mono ${c.mean_ev == null ? "text-stone-500" : c.mean_ev >= 0 ? "text-win" : "text-lose"}`}>{signed(c.mean_ev, 4)}</td>
                   <td className="px-2 text-right font-mono text-stone-300">{pct(c.win_rate)}</td>
                   <td className="px-2 text-right font-mono text-gold-200">{signedPct(c.predicted_edge)}</td>
-                  <td className="px-2 text-right font-display font-bold text-gold-300">{c.ml_kelly_mult}×</td>
-                  <td className="px-3 text-right font-display font-bold text-rose-300">{c.q_bet_mult}×</td>
+                  <td className="px-3 text-right font-display font-bold text-gold-300">{c.ml_kelly_mult}×</td>
                 </tr>
               ))}
             </tbody>

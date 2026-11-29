@@ -36,10 +36,10 @@ vi.mock("three", async (importOriginal) => {
 
 // ---------- fixtures ----------
 const VERSION = report.bundle_version;
-const IDS: ModelId[] = ["random", "simple17", "optimal", "logistic", "knn", "svc", "rf", "qlearning", "mlp"];
-const system = { python: "3.12", sklearn: "1.7", torch: null, cuda_available: false, cuda_device_name: null, cuda_version: null };
+const IDS: ModelId[] = ["random", "simple17", "optimal", "logistic", "knn", "svc", "rf"];
+const system = { python: "3.12", sklearn: "1.7" };
 const modelsInfo: ModelsInfo = {
-  bundle_version: VERSION, trained_at: report.trained_at, device: null, system,
+  bundle_version: VERSION, trained_at: report.trained_at, system,
   models: IDS.map((id) => ({ id, name_ko: id, kind: "baseline", available: true, test_accuracy: null, agreement_with_optimal: null, color: "#fff" })),
 };
 const emptyHand = { cards: [], total: 0, soft: false, blackjack: false, busted: false };
@@ -52,7 +52,7 @@ const gameState = (over: Partial<GameState> = {}): GameState => ({
 });
 const betAdvice = (base: number): BetAdvice => ({
   bundle_version: VERSION, policy: "ml_kelly", base_bet: base, shoe_true_count: 0, decks_remaining: 6, penetration: 0, predicted_edge: -0.005,
-  recommended_multiplier: 1, recommended_bet: base, ml_kelly: { multiplier: 1, bet: base, predicted_edge: -0.005 }, q_bet: { multiplier: 1, bet: base },
+  recommended_multiplier: 1, recommended_bet: base, ml_kelly: { multiplier: 1, bet: base, predicted_edge: -0.005 },
   reason_ko: "테스트",
 });
 
@@ -91,7 +91,7 @@ function deferred<T>() {
 
 describe("#1 empty true-count bucket", () => {
   it("mounts the whole app with a null mean_ev / win_rate bucket and renders dashes", async () => {
-    mockBackend();
+    const fetchMock = mockBackend();
     render(<StrictMode><App /></StrictMode>);
     // Analytics is mounted (hidden) behind the table, so this is exactly the path that used to unmount everything.
     const cell = await screen.findByText("+5", { selector: "td" });
@@ -100,6 +100,11 @@ describe("#1 empty true-count bucket", () => {
     expect(within(row).getByText("0")).toBeInTheDocument(); // n_hands
     expect(screen.getByText("ROYAL 21 · ML")).toBeInTheDocument();
     expect(await screen.findByText("추천 베팅 적용")).toBeInTheDocument(); // casino table still alive
+    expect(screen.getByText("ML 켈리 추천 베팅액")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => {
+      const url = new URL(String(input), "http://localhost");
+      return url.pathname.endsWith("/bet-advice") && url.searchParams.get("policy") === "ml_kelly";
+    })).toBe(true);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument(); // no panel boundary tripped
   });
 });
@@ -485,7 +490,7 @@ describe("UX: PipelineLab 1-click launch", () => {
     fireEvent.click(quick);
     await waitFor(() => expect(posts(fetchMock, "/api/pipeline/run")).toHaveLength(1));
     const body = JSON.parse(String(posts(fetchMock, "/api/pipeline/run")[0][1]?.body));
-    expect(body).toEqual({ ...report.params, n_hands: 5000, q_episodes: 20000, mlp_epochs: 3, dealer_rollouts: 100000 });
+    expect(body).toEqual({ ...report.params, n_hands: 5000, dealer_rollouts: 100000 });
     expect(await screen.findByRole("button", { name: "취소" })).toBeInTheDocument(); // launch buttons swapped for cancel
     expect(screen.queryByRole("button", { name: /빠른 테스트 학습/ })).not.toBeInTheDocument();
   });
@@ -512,6 +517,8 @@ describe("UX: AnalyticsDashboard sub-tabs", () => {
     expect(gl.created).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "데이터·전처리 상세" }));
     expect(screen.getByText("데이터셋 개요")).toBeVisible();
+    expect(screen.getByText("단계별 소요 시간")).toBeVisible();
+    expect(screen.getByText("동적 베팅 모델 학습")).toBeVisible();
     expect(screen.queryByText("컬럼 사전")).not.toBeInTheDocument(); // heavy tables collapsed
     expect(gl.created).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "3D 시각화" }));
@@ -673,10 +680,9 @@ describe("Major #3 skipped stages are not completed milestones", () => {
     const stages = STAGE_ORDER.map((id, i) => ({ id, label_ko: STAGE_LABELS[id], seconds: null, progress: 0,
       state: (i === 0 ? "done" : i === 1 ? "failed" : "skipped") as JobStatus["stages"][number]["state"] }));
     const { container } = render(<MilestoneSummary stages={stages} jobActive={false} />);
-    for (const t of ["3/3 단계", "5/5 단계", "2/2 단계"]) expect(screen.queryByText(t)).not.toBeInTheDocument();
+    for (const t of ["3/3 단계", "2/2 단계"]) expect(screen.queryByText(t)).not.toBeInTheDocument();
     expect(screen.getByText("1/2 단계")).toBeInTheDocument();
-    expect(screen.getByText("0/3 단계")).toBeInTheDocument();
-    expect(screen.getByText("0/5 단계")).toBeInTheDocument();
+    expect(screen.getAllByText("0/3 단계")).toHaveLength(2);
     expect(screen.getByText("0/2 단계")).toBeInTheDocument();
     expect(screen.getAllByText("건너뜀")).toHaveLength(3);
     expect(container.querySelectorAll('[data-state="done"]')).toHaveLength(0);
@@ -684,51 +690,58 @@ describe("Major #3 skipped stages are not completed milestones", () => {
   });
 });
 
-describe("Major #4 missing mlp.device", () => {
-  const noDevice = { ...report, mlp: { ...report.mlp, device: null } } as unknown as typeof report;
-  it("AnalyticsDashboard renders with 알 수 없음", async () => {
-    mockBackend(async (url) => (url.pathname === "/api/report" ? noDevice : undefined));
-    render(<ModelsProvider activeTab="analytics" goTab={() => {}}><AnalyticsDashboard /></ModelsProvider>);
-    expect(await screen.findByRole("heading", { name: "AI 모델 분석" })).toBeInTheDocument();
-    expect(screen.getAllByText(/알 수 없음/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("디바이스 정보 없음")).toHaveLength(2); // KPI tile + DeviceCard fallback
-  });
-  it("PipelineLab renders with 알 수 없음", async () => {
-    mockBackend(async (url) => {
-      if (url.pathname === "/api/report") return noDevice;
-      if (url.pathname === "/api/pipeline/defaults") return { defaults: report.params, bounds: {} };
+describe("PipelineLab completion", () => {
+  it("shows the deployed bundle and total time from the pipeline result", async () => {
+    mockBackend(async (url, method) => {
+      const p = url.pathname;
+      if (p === "/api/pipeline/defaults") return { defaults: report.params, bounds: {} };
+      if (p === "/api/pipeline/run" && method === "POST") return { job_id: "j1" };
+      if (p === "/api/jobs/j1") return jobStatus("pipeline", "succeeded", { result: {
+        bundle_version: VERSION, total_seconds: 18.3, headline: report.classifiers,
+      } });
       return undefined;
     });
     render(<ModelsProvider activeTab="lab" goTab={() => {}}><PipelineLab /></ModelsProvider>);
-    expect(await screen.findByText("현재 적용된 모델")).toBeInTheDocument();
-    expect(screen.getAllByText(/알 수 없음/).length).toBeGreaterThan(0);
+    const start = screen.getByRole("button", { name: /표준 학습 시작/ });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+    expect(await screen.findByText("학습 완료 · 핫스왑 배포됨")).toBeInTheDocument();
+    expect(screen.getByText("총 소요 18.3s")).toBeInTheDocument();
+    expect(screen.getByText("현재 적용된 모델")).toBeInTheDocument();
   });
 });
 
-describe("Major #5 arena quick selector covers q_bet", () => {
-  it("Q-러닝 from the quick selector and from 세부 설정 is reflected and submitted", async () => {
+describe("Arena betting policy controls", () => {
+  it("syncs flat and ML Kelly between the quick selector and detailed settings", async () => {
     const fetchMock = mockBackend(async (url, method) => {
       if (url.pathname === "/api/arena/run" && method === "POST") return { job_id: "j1" };
       if (url.pathname === "/api/jobs/j1") return jobStatus("arena", "succeeded");
       return undefined;
     });
     render(<ModelsProvider activeTab="arena" goTab={() => {}}><AIArena /></ModelsProvider>);
-    const q = () => screen.getByRole("button", { name: "Q-러닝" });
+    const flat = () => screen.getByRole("button", { name: "고정 베팅" });
     const kelly = () => screen.getByRole("button", { name: "ML 켈리" });
-    fireEvent.click(q());
-    expect(q()).toHaveAttribute("aria-pressed", "true");
-    expect(kelly()).toHaveAttribute("aria-pressed", "false");
-    // via 세부 설정: flat → q_bet, then collapse
-    fireEvent.click(screen.getByRole("button", { name: "고정 베팅" }));
+    fireEvent.click(kelly());
+    expect(kelly()).toHaveAttribute("aria-pressed", "true");
+    expect(flat()).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(screen.getByRole("button", { name: /세부 설정/ }));
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "q_bet" } });
+    const policy = screen.getByRole<HTMLSelectElement>("combobox");
+    expect(Array.from(policy.options, (option) => option.value)).toEqual(["flat", "ml_kelly"]);
+    expect(policy).toHaveValue("ml_kelly");
+    fireEvent.change(policy, { target: { value: "flat" } });
+    expect(flat()).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(policy, { target: { value: "ml_kelly" } });
     fireEvent.click(screen.getByRole("button", { name: /세부 설정/ }));
-    expect(q()).toHaveAttribute("aria-pressed", "true");
-    expect(kelly()).toHaveAttribute("aria-pressed", "false");
+    expect(kelly()).toHaveAttribute("aria-pressed", "true");
+    expect(flat()).toHaveAttribute("aria-pressed", "false");
     await waitFor(() => expect(screen.getByRole("button", { name: /대결 시작/ })).toBeEnabled());
+    expect(screen.getByText(/참가 7개 모델/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /대결 시작/ }));
     await waitFor(() => expect(posts(fetchMock, "/api/arena/run")).toHaveLength(1));
-    expect(JSON.parse(String(posts(fetchMock, "/api/arena/run")[0][1]?.body)).bet_policy).toBe("q_bet");
+    expect(JSON.parse(String(posts(fetchMock, "/api/arena/run")[0][1]?.body))).toMatchObject({
+      models: ["random", "simple17", "logistic", "knn", "svc", "rf", "optimal"],
+      bet_policy: "ml_kelly",
+    });
   });
 });
 
@@ -798,8 +811,8 @@ describe("Minor #11 strategy maps failure fallback", () => {
 });
 
 describe("Pass 2 fixes: Arena running config sync & terminal cancel during pending GET", () => {
-  it("Major #5a: reattaching to a 1-model q_bet job displays 1 participant and selects Q-러닝", async () => {
-    const runningParams = { hands: 500, bet: 25, bankroll: 2000, seed: 99, models: ["optimal"] as ModelId[], bet_policy: "q_bet" as const, apply_dynamic_to_optimal: true };
+  it("Major #5a: reattaching to a 1-model ML Kelly job displays 1 participant and selects ML Kelly", async () => {
+    const runningParams = { hands: 500, bet: 25, bankroll: 2000, seed: 99, models: ["optimal"] as ModelId[], bet_policy: "ml_kelly" as const, apply_dynamic_to_optimal: true };
     mockBackend(async (url) => {
       if (url.pathname === "/api/jobs/current" && url.searchParams.get("kind") === "arena") {
         return jobStatus("arena", "running", { params: runningParams });
@@ -809,13 +822,13 @@ describe("Pass 2 fixes: Arena running config sync & terminal cancel during pendi
     });
     render(<ModelsProvider activeTab="arena" goTab={() => {}}><AIArena /></ModelsProvider>);
     expect(await screen.findByRole("button", { name: "취소" })).toBeInTheDocument();
-    expect(screen.getByText(/참가 1개 모델 · 500핸드 · 기본 \$25 · 시작 \$2,000 · 시드 99 · Q-러닝 동적 베팅/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Q-러닝" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Q-러닝" })).toBeDisabled();
+    expect(screen.getByText(/참가 1개 모델 · 500핸드 · 기본 \$25 · 시작 \$2,000 · 시드 99 · ML 켈리 동적 베팅/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ML 켈리" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "ML 켈리" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "고정 베팅" })).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("Major #5b: delayed flat launch locks policy during POST so clicking Q-러닝 cannot desync displayed config", async () => {
+  it("Major #5b: delayed flat launch locks policy during POST so clicking ML Kelly cannot desync displayed config", async () => {
     const postGate = deferred<void>();
     const pollGate = deferred<void>();
     const fetchMock = mockBackend(async (url, method) => {
@@ -826,12 +839,12 @@ describe("Pass 2 fixes: Arena running config sync & terminal cancel during pendi
     render(<ModelsProvider activeTab="arena" goTab={() => {}}><AIArena /></ModelsProvider>);
     await waitFor(() => expect(screen.getByRole("button", { name: /대결 시작/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /대결 시작/ }));
-    expect(screen.getByRole("button", { name: "Q-러닝" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Q-러닝" }));
+    expect(screen.getByRole("button", { name: "ML 켈리" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "ML 켈리" }));
     await act(async () => { postGate.resolve(); });
     expect(await screen.findByRole("button", { name: "취소" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "고정 베팅" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Q-러닝" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "ML 켈리" })).toHaveAttribute("aria-pressed", "false");
     expect(JSON.parse(String(posts(fetchMock, "/api/arena/run")[0][1]?.body)).bet_policy).toBe("flat");
     await act(async () => { pollGate.resolve(); });
   });

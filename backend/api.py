@@ -1,7 +1,6 @@
 """FastAPI app: REST routes, unified ApiErrorBody, CORS, static frontend/dist. Run with workers=1."""
 from __future__ import annotations
 
-import functools
 import platform
 from pathlib import Path
 from typing import Literal, Optional
@@ -16,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .arena import ArenaParams, run_arena
+from .betting import BetPolicy
 from .game import ApiError, SessionStore
 from .jobs import JobBusy, JobManager
 from .models import COLOR, KIND, MODEL_IDS, NAME_KO
@@ -41,18 +41,8 @@ def err(status: int, code: str, message: str, details=None) -> JSONResponse:
     return J({"error": body}, status)
 
 
-@functools.cache
 def system_info() -> dict:
-    info = {"python": platform.python_version(), "sklearn": sklearn.__version__, "torch": None,
-            "cuda_available": False, "cuda_device_name": None, "cuda_version": None}
-    try:
-        import torch
-        info.update(torch=torch.__version__, cuda_version=torch.version.cuda, cuda_available=torch.cuda.is_available())
-        if info["cuda_available"]:
-            info["cuda_device_name"] = torch.cuda.get_device_name(0)
-    except Exception:  # noqa: BLE001
-        pass
-    return info
+    return {"python": platform.python_version(), "sklearn": sklearn.__version__}
 
 
 class RevisionBody(BaseModel):
@@ -101,7 +91,7 @@ def create_app(artifacts_dir: Path = ARTIFACTS, dist_dir: Path = DIST, autoload:
         acc = {c["model_id"]: c["accuracy"] for c in rep.get("classifiers", []) + rep.get("baselines", [])}
         avail = pol.available()
         return {"bundle_version": pol.version, "trained_at": b.trained_at if b is not None else None,
-                "device": b.device_info if b is not None else None, "system": system_info(),
+                "system": system_info(),
                 "models": [{"id": m, "name_ko": NAME_KO[m], "kind": KIND[m], "available": m in avail,
                             "test_accuracy": acc.get(m),
                             "agreement_with_optimal": pol.strategy_map(m)["agreement_with_optimal"] if m in avail else None,
@@ -242,7 +232,7 @@ def create_app(artifacts_dir: Path = ARTIFACTS, dist_dir: Path = DIST, autoload:
 
     @app.get("/api/game/sessions/{sid}/bet-advice")
     def bet_advice(sid: str, base_bet: int = Query(10, ge=10, le=5000),
-                   policy: Literal["flat", "ml_kelly", "q_bet"] = "ml_kelly"):
+                   policy: BetPolicy = "ml_kelly"):
         s = store.get(sid)
         with s.lock:
             return J(s.bet_advice(registry.get(), policy, base_bet))

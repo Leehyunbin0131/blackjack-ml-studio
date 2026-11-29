@@ -2,7 +2,7 @@
 import { motion } from "framer-motion";
 import { BrainCircuit, CheckCircle2, Loader2, Sparkles, TriangleAlert, Vote } from "lucide-react";
 import { useState } from "react";
-import type { Action, Advice, BetAdvice, BetPolicy, ModelId, StrategyMap } from "../../../api/types";
+import type { Action, Advice, BetAdvice, ModelId, StrategyMap } from "../../../api/types";
 import { useModels } from "../../../context/ModelsContext";
 import { money, signed, signedPct } from "../../../lib/format";
 import { ACTIONS, ACTION_COLORS, ACTION_EN, ACTION_KO, FALLBACK_MODELS, MODEL_COLORS, MODEL_NAMES } from "../../../lib/modelMeta";
@@ -125,15 +125,15 @@ function Row({ label, cells, cols, active }: { label: string; cells: Action[]; c
   );
 }
 
-function BetCoach({ betAdvice, stale, loading, error, policy, setPolicy, baseUnit, setBaseUnit }: {
-  betAdvice: BetAdvice | null; stale: boolean; loading: boolean; error: string | null; policy: BetPolicy; setPolicy: (p: BetPolicy) => void;
+function BetCoach({ betAdvice, stale, loading, error, baseUnit, setBaseUnit }: {
+  betAdvice: BetAdvice | null; stale: boolean; loading: boolean; error: string | null;
   baseUnit: number; setBaseUnit: (n: number) => void;
 }) {
   const b = betAdvice;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented value={policy} onChange={setPolicy} options={[{ value: "ml_kelly", label: "ML 켈리" }, { value: "q_bet", label: "Q-러닝" }]} />
+        <span className="text-xs text-stone-300">기준 베팅액</span>
         <Segmented size="xs" value={String(baseUnit)} onChange={(v) => setBaseUnit(Number(v))}
           options={[10, 25, 50, 100].map((v) => ({ value: String(v), label: `$${v}` }))} />
       </div>
@@ -162,9 +162,8 @@ function BetCoach({ betAdvice, stale, loading, error, policy, setPolicy, baseUni
           </div>
           <div className="flex items-center justify-between rounded-lg border border-gold-500/25 bg-gold-500/5 px-3 py-2">
             <div>
-              <div className="text-[10px] text-stone-400">추천 베팅액 · {policy === "ml_kelly" ? "ML 켈리" : "Q-러닝"}</div>
+              <div className="text-[10px] text-stone-400">ML 켈리 추천 베팅액</div>
               <div className="font-display text-2xl font-black gold-text">{money(b.recommended_bet)}</div>
-              <div className="text-[10px] text-stone-500">켈리 {b.ml_kelly.multiplier}× {money(b.ml_kelly.bet)} · Q {b.q_bet.multiplier}× {money(b.q_bet.bet)}</div>
             </div>
             <span className="rounded-lg border border-ml/30 bg-ml/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-200">
               칩 바에서 바로 적용
@@ -180,7 +179,7 @@ function BetCoach({ betAdvice, stale, loading, error, policy, setPolicy, baseUni
 
 export function CoachHUD(props: {
   phase: string; advice: Advice | null; adviceError: string | null; selected: ModelId; setSelected: (m: ModelId) => void;
-  betAdvice: BetAdvice | null; betStale: boolean; betLoading: boolean; betError: string | null; policy: BetPolicy; setPolicy: (p: BetPolicy) => void;
+  betAdvice: BetAdvice | null; betStale: boolean; betLoading: boolean; betError: string | null;
   baseUnit: number; setBaseUnit: (n: number) => void; autopilot?: boolean; trueCount?: number;
 }) {
   const { maps } = useModels();
@@ -222,7 +221,7 @@ export function CoachHUD(props: {
       subtitle={inHand ? "모델별 확률 · 기대값 · 합의 투표" : "슈 상태(트루 카운트) 기반 동적 베팅 배수 추천"}
       actions={<ModelSwitcher value={selected} onChange={props.setSelected} />}>
       {!inHand ? (
-        <BetCoach betAdvice={props.betAdvice} stale={props.betStale} loading={props.betLoading} error={props.betError} policy={props.policy} setPolicy={props.setPolicy}
+        <BetCoach betAdvice={props.betAdvice} stale={props.betStale} loading={props.betLoading} error={props.betError}
           baseUnit={props.baseUnit} setBaseUnit={props.setBaseUnit} />
       ) : !advice ? (
         <p className="flex items-center gap-2 text-sm text-stone-400">

@@ -9,7 +9,7 @@ import pandas as pd
 
 from .betting import BetSizer
 from .blackjack import up_label
-from .models import MODEL_IDS, ML_IDS, align_proba, mask_proba, mlp_proba, q_proba
+from .models import MODEL_IDS, ML_IDS, align_proba, mask_proba
 from .strategy import OptimalTable, build_strategy_map
 
 # Dense per-bundle policy tables replace a per-row LRU cache: one batch predict per model at
@@ -27,18 +27,10 @@ def grid_frame() -> pd.DataFrame:
     return g
 
 
-def proba_df(model_id: str, df: pd.DataFrame, pre, models: dict, q: dict | None, mlp: dict | None,
+def proba_df(model_id: str, df: pd.DataFrame, pre, models: dict,
              X: np.ndarray | None = None) -> np.ndarray:
-    """Masked [p_stand, p_hit, p_double] for every row of a raw-feature frame.
-
-    The MLP always uses the preprocessor fitted on its own inner-train partition (`mlp["pre"]`).
-    """
-    if model_id == "qlearning":
-        P = q_proba(q, df["player_total"], (df["hand_type"] == "soft").astype(int), df["dealer_up"], df["can_double"])
-    elif model_id == "mlp":
-        P = mlp_proba(mlp, mlp["pre"].transform(df))
-    else:
-        P = align_proba(models[model_id], pre.transform(df) if X is None else X)
+    """Masked [p_stand, p_hit, p_double] for every row of a raw-feature frame."""
+    P = align_proba(models[model_id], pre.transform(df) if X is None else X)
     return mask_proba(P, df["can_double"].to_numpy() == 1)
 
 
@@ -51,22 +43,20 @@ class Policies:
         self.betting = bundle.betting if bundle is not None else BetSizer()
         self.version = bundle.version if bundle is not None else None
         self._maps = dict(bundle.maps) if bundle is not None else {}
-        # missing count -> the train median of the preprocessor each model was trained with
+        # Missing count uses the preprocessor's training median.
         pre = getattr(bundle, "preprocessor", None)
-        mlp_pre = (getattr(bundle, "mlp", None) or {}).get("pre", pre)
         self._tc_fill = float(getattr(pre, "tc_median", 0.0))
-        self._tc_fill_mlp = float(getattr(mlp_pre, "tc_median", self._tc_fill))
 
     def available(self) -> list[str]:
         tables = self.bundle.tables if self.bundle is not None else {}
         return [m for m in MODEL_IDS if m not in ML_IDS or m in tables]
 
-    def _index(self, model_id, total, soft, up, num_cards, true_count, cd):
+    def _index(self, total, soft, up, num_cards, true_count, cd):
         """Dense-table index; works on scalars and arrays alike (the one serving transform;
         features.serving_frame mirrors it for the scaler comparison)."""
         total, up, nc = (np.asarray(v, dtype=np.int64) for v in (total, up, num_cards))
         tc = np.asarray(true_count, dtype=float)
-        tc = np.where(np.isnan(tc), self._tc_fill_mlp if model_id == "mlp" else self._tc_fill, tc)
+        tc = np.where(np.isnan(tc), self._tc_fill, tc)
         return (np.clip(total, 4, 21) - 4, (np.asarray(soft, dtype=bool) & (total >= 12)).astype(np.int64), up - 2,
                 np.clip(nc, 2, 6) - 2, np.clip(np.rint(tc), -6, 6).astype(np.int64) + 6, np.asarray(cd, dtype=np.int64))
 
@@ -80,7 +70,7 @@ class Policies:
             return self.optimal.proba(total, soft, up, cd)
         else:
             tc = np.nan if true_count is None else true_count
-            return self.bundle.tables[model_id][self._index(model_id, total, soft, up, num_cards, tc, cd)].astype(float)
+            return self.bundle.tables[model_id][self._index(total, soft, up, num_cards, tc, cd)].astype(float)
         return mask_proba(p[None], [cd])[0]
 
     def proba_frame(self, model_id, df: pd.DataFrame) -> np.ndarray:
@@ -88,7 +78,7 @@ class Policies:
         cd = (df["can_double"].to_numpy() == 1) & (df["num_cards"].to_numpy() == 2)
         soft = df["hand_type"].to_numpy() == "soft"
         if model_id in ML_IDS:
-            idx = self._index(model_id, df["player_total"], soft, df["dealer_up"], df["num_cards"], df["true_count"], cd)
+            idx = self._index(df["player_total"], soft, df["dealer_up"], df["num_cards"], df["true_count"], cd)
             return self.bundle.tables[model_id][idx].astype(float)
         return np.array([self.proba(model_id, int(t), bool(s), int(u), 2, 0.0, bool(c))
                          for t, s, u, c in zip(df["player_total"], soft, df["dealer_up"], cd)]).reshape(-1, 3)

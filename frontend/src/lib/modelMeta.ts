@@ -1,15 +1,15 @@
 import type { Action, BetPolicy, ModelId, Outcome } from "../api/types";
 
-export const MODEL_IDS: ModelId[] = ["random", "simple17", "optimal", "logistic", "knn", "svc", "rf", "qlearning", "mlp"];
+export const MODEL_IDS: ModelId[] = ["random", "simple17", "optimal", "logistic", "knn", "svc", "rf"];
 
 export const MODEL_COLORS: Record<ModelId, string> = {
   random: "#94A3B8", simple17: "#F59E0B", logistic: "#3B82F6", knn: "#10B981", svc: "#A855F7",
-  rf: "#84CC16", qlearning: "#F43F5E", mlp: "#06B6D4", optimal: "#D4AF37",
+  rf: "#84CC16", optimal: "#D4AF37",
 };
 
 export const MODEL_NAMES: Record<ModelId, string> = {
   random: "무작위", simple17: "단순 17 규칙", optimal: "최적 기본 전략", logistic: "로지스틱 회귀",
-  knn: "K-최근접 이웃(KNN)", svc: "서포트 벡터 머신(SVC)", rf: "랜덤 포레스트", qlearning: "Q-러닝", mlp: "PyTorch MLP",
+  knn: "K-최근접 이웃(KNN)", svc: "서포트 벡터 머신(SVC)", rf: "랜덤 포레스트",
 };
 
 /** Models whose advice is always available (no trained bundle needed). */
@@ -24,7 +24,6 @@ export const ACTION_IDX: Record<Action, number> = { stand: 0, hit: 1, double: 2 
 export const BET_POLICY_KO: Record<BetPolicy, string> = {
   flat: "고정 베팅",
   ml_kelly: "ML 켈리 동적 베팅",
-  q_bet: "Q-러닝 동적 베팅",
 };
 
 export const OUTCOME_META: Record<Outcome, { en: string; ko: string; tone: "win" | "lose" | "push" | "bj" }> = {

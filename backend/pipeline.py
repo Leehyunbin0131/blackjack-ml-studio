@@ -10,17 +10,16 @@ from pathlib import Path
 from typing import Literal, Optional, Union
 
 import numpy as np
-import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .betting import BetSizer, betting_report, fit_ml_kelly, train_q_bet
+from .betting import BetSizer, betting_report, fit_ml_kelly
 from .blackjack import ACTIONS
 from .data import COLUMN_INFO, generate
 from .features import FEATURE_ORDER, RAW_FEATURES, UP_LABELS, Preprocessor, compare_scalers, pca_report
 from .models import (ML_IDS, MODEL_IDS, NAME_KO, classifier_report, make_classifiers, regression_report,
-                     stratified_subsample, train_mlp, train_qlearning)
+                     stratified_subsample)
 from .policies import TABLE_SHAPE, Policies, grid_frame, proba_df
-from .registry import ARTIFACTS, ModelBundle, commit_generation, commit_lock, save_bundle, to_jsonable
+from .registry import ARTIFACTS, REPORT_SCHEMA_VERSION, ModelBundle, commit_generation, commit_lock, save_bundle, to_jsonable
 from .strategy import OptimalTable
 
 BOUNDS = {
@@ -31,10 +30,6 @@ BOUNDS = {
     "knn_k": {"min": 1, "max": 50, "step": 1}, "svc_C": {"min": 0.1, "max": 100, "step": 0.1},
     "svc_gamma": {"options": ["scale", 0.01, 0.1, 1.0, 10.0]}, "svc_max_samples": {"min": 500, "max": 20_000, "step": 500},
     "rf_n_estimators": {"min": 10, "max": 1000, "step": 10}, "rf_max_depth": {"min": 2, "max": 40, "step": 1},
-    "q_episodes": {"min": 10_000, "max": 2_000_000, "step": 10_000}, "q_alpha": {"min": 0.001, "max": 0.5, "step": 0.001},
-    "q_epsilon": {"min": 0, "max": 1, "step": 0.01}, "mlp_epochs": {"min": 1, "max": 300, "step": 1},
-    "mlp_hidden": {"min": 8, "max": 512, "step": 8}, "mlp_lr": {"min": 1e-5, "max": 0.1, "step": 1e-5},
-    "mlp_batch": {"min": 32, "max": 8192, "step": 32}, "device": {"options": ["auto", "cuda", "cpu"]},
 }
 
 
@@ -59,14 +54,6 @@ class PipelineParams(BaseModel):
     svc_max_samples: int = _f("svc_max_samples", 5000)
     rf_n_estimators: int = _f("rf_n_estimators", 200)
     rf_max_depth: Optional[int] = _f("rf_max_depth", 12)
-    q_episodes: int = _f("q_episodes", 200_000)
-    q_alpha: float = _f("q_alpha", 0.05)
-    q_epsilon: float = _f("q_epsilon", 0.1)
-    mlp_epochs: int = _f("mlp_epochs", 30)
-    mlp_hidden: int = _f("mlp_hidden", 64)
-    mlp_lr: float = _f("mlp_lr", 0.001)
-    mlp_batch: int = _f("mlp_batch", 512)
-    device: Literal["auto", "cuda", "cpu"] = "auto"
 
     @field_validator("svc_gamma")
     @classmethod
@@ -180,7 +167,7 @@ def _run(p: PipelineParams, job, directory: Path, staging: Path, publish):
 
     # 7. sklearn classifiers (metrics are computed later, through the serving path) ---------
     job.stage("classifiers")
-    models, fits = {}, {}  # fits[mid] = (train row positions, fit seconds, train_samples)
+    models, fits = {}, {}  # fits[mid] = (train row positions, fit seconds)
     clfs = make_classifiers(p)
     for i, (mid, est) in enumerate(clfs.items()):
         job.check()
@@ -191,70 +178,41 @@ def _run(p: PipelineParams, job, directory: Path, staging: Path, publish):
         if mid == "rf":
             est.set_params(n_jobs=1)  # single-row inference: thread-pool overhead dominates
         models[mid] = est
-        fits[mid] = (idx, fit_s, len(idx))
+        fits[mid] = (idx, fit_s)
         job.set_progress((i + 1) / len(clfs))
         log(f"{NAME_KO[mid]}: 학습 {fit_s:.2f}s ({len(idx):,}행)")
 
-    # 8. Q-learning ---------------------------------------------------------------------------
-    job.stage("qlearning")
-    t = time.perf_counter()
-    q, qrep = train_qlearning(p.q_episodes, p.q_alpha, p.q_epsilon, p.seed, check=job.check, progress=job.set_progress)
-    fit_s = time.perf_counter() - t
-    fits["qlearning"] = (np.arange(len(train)), fit_s, p.q_episodes)
-    report["qlearning"] = qrep
-    log(f"Q-러닝 {p.q_episodes:,} 에피소드 · 방문 상태 {qrep['states_visited']} · {fit_s:.2f}s")
-
-    # 9. PyTorch MLP: inner shoe-disjoint 90/10 split; its own Preprocessor is fit on inner-train only
-    job.stage("mlp")
-    val_shoes = shoe_split(train["shoe_id"], 0.1, p.seed + 1)
-    in_val = train["shoe_id"].isin(val_shoes).to_numpy()
-    mtr, mva = train[~in_val], train[in_val]
-    mpre = Preprocessor(p.scaler).fit(mtr)
-    mlp, curve, dev = train_mlp(mpre.transform(mtr), mtr["label"].to_numpy(), mpre.transform(mva),
-                                mva["label"].to_numpy(), p, check=job.check, progress=job.set_progress, log=log)
-    mlp["pre"] = mpre  # served transform == the one the MLP was trained and validated with
-    log(f"장치: {dev['device']} · {dev['device_name']}" + (f" (대체 사유: {dev['fallback_reason']})" if dev["fallback_reason"] else ""))
-    fits["mlp"] = (np.flatnonzero(~in_val), dev["train_seconds"], len(mtr))
-    report["mlp"] = {"device": dev, "curve": curve,
-                     "split": {"by": "shoe_id", "n_train_shoes": int(mtr["shoe_id"].nunique()), "n_val_shoes": len(val_shoes),
-                               "n_train_rows": int(len(mtr)), "n_val_rows": int(len(mva))}}
-    log(f"MLP {p.mlp_epochs} 에폭 · 학습 {dev['train_seconds']:.2f}s · 내부 검증 {len(val_shoes)}슈 {len(mva):,}행 "
-        f"(검증 정확도 {curve[-1]['val_accuracy']:.4f}) · 추론: CPU")
-
-    # 10. dynamic bet sizing (Ridge on train shoes; curve + backtest on test shoes) -------------------
+    # 8. dynamic bet sizing (Ridge on train shoes; curve + backtest on test shoes) -------------------
     job.stage("betting")
     ridge, blend, se = fit_ml_kelly(hands_train)
-    q_hands = min(p.q_episodes // 2, 100_000)
-    _, sim = generate(q_hands, opt, behavior_epsilon=0.0, missing_rate=0.0, seed=p.seed + 7,
-                      record_decisions=False, check=job.check, progress=job.set_progress)
-    qb, qn = train_q_bet(sim["pre_deal_true_count"].to_numpy(), sim["bet_units_reward"].to_numpy(), check=job.check)
-    sizer = BetSizer(ridge, blend, qb, qn)
-    report["betting"] = betting_report(sizer, hands_test, se, q_hands)
+    sizer = BetSizer(ridge, blend)
+    report["betting"] = betting_report(sizer, hands_test, se)
     bt = report["betting"]["backtest"]
-    log(f"ML 켈리 Ridge 계수(TC) {ridge['coef'][0]:+.5f} · 사전분포 혼합 가중치 {blend:.2f} · Q-베팅 {q_hands:,}핸드 학습")
+    log(f"ML 켈리 Ridge 계수(TC) {ridge['coef'][0]:+.5f} · 사전분포 혼합 가중치 {blend:.2f}")
     log(f"백테스트(테스트 핸드 {bt['n_test_hands']:,}): 고정 {bt['flat_ev_per_hand']:+.4f} · ML 켈리 {bt['ml_kelly_ev_per_hand']:+.4f} "
-        f"(평균 {bt['ml_kelly_avg_mult']:.2f}배) · Q-베팅 {bt['q_bet_ev_per_hand']:+.4f} (평균 {bt['q_bet_avg_mult']:.2f}배) 단위/핸드")
+        f"(평균 {bt['ml_kelly_avg_mult']:.2f}배) 단위/핸드")
 
-    # 11. evaluate: dense serving tables, then every metric through the exact serving path ----------
+    # 9. evaluate: dense serving tables, then every metric through the exact serving path ----------
     job.stage("evaluate")
     grid = grid_frame()
     Xg = pre.transform(grid)
     tables = {}
     for i, mid in enumerate(ML_IDS):
         job.check()
-        tables[mid] = proba_df(mid, grid, pre, models, q, mlp, X=Xg).reshape(TABLE_SHAPE).astype(np.float32)
+        tables[mid] = proba_df(mid, grid, pre, models, X=Xg).reshape(TABLE_SHAPE).astype(np.float32)
         job.set_progress((i + 1) / (len(ML_IDS) + 1))
-    tmp = ModelBundle("tmp", "", {}, pre, models, q, mlp, opt, sizer, tables, {}, {})
+    tmp = ModelBundle(version="tmp", trained_at="", params={}, preprocessor=pre, models=models,
+                      optimal=opt, betting=sizer, tables=tables, maps={}, report={})
     pol = Policies(None, tmp)
     maps = {mid: pol.strategy_map(mid) for mid in MODEL_IDS}
     reports = []
     for mid in ML_IDS:
-        idx, fit_s, n = fits[mid]
+        idx, fit_s = fits[mid]
         P, ms = _pred_timed(lambda: pol.proba_frame(mid, test), len(test))  # timed on the deployed serving path
         pred = P.argmax(1)  # == Policies.action row by row
         tr = train.iloc[idx]
         train_acc = float(np.mean(pol.proba_frame(mid, tr).argmax(1) == tr["label"].to_numpy()))
-        rep = classifier_report(mid, yte, pred, n, train_acc, fit_s, ms)
+        rep = classifier_report(mid, yte, pred, len(idx), train_acc, fit_s, ms)
         rep["agreement_with_optimal"] = maps[mid]["agreement_with_optimal"]
         reports.append(rep)
         log(f"{NAME_KO[mid]}: 테스트 정확도 {rep['accuracy']:.4f} · F1(macro) {rep['f1_macro']:.4f} · 학습 정확도 {train_acc:.4f}")
@@ -266,25 +224,26 @@ def _run(p: PipelineParams, job, directory: Path, staging: Path, publish):
                            for mid in ("random", "simple17", "optimal")]
     log("최적 대비 일치율: " + ", ".join(f"{m} {maps[m]['agreement_with_optimal']:.3f}" for m in ML_IDS))
 
-    # 12. deploy: commit boundary, then one atomic generation under the artifacts lock ---------------
+    # 10. deploy: commit boundary, then one atomic generation under the artifacts lock ---------------
     job.stage("deploy")
     job.begin_commit()  # cancel accepted before this point -> Cancelled, nothing published
     with commit_lock(directory):
         now = datetime.now()
         version = f"v3-{now:%Y%m%d-%H%M%S}-{now.microsecond // 1000:03d}"  # sortable: publish is monotonic
-        report.update(schema_version=2, bundle_version=version, trained_at=now.isoformat(timespec="seconds"),
+        report.update(schema_version=REPORT_SCHEMA_VERSION, bundle_version=version, trained_at=now.isoformat(timespec="seconds"),
                       params=p.model_dump(), durations=job.durations())
         report["dataset"]["csv_path"] = f"artifacts/generations/{version}/{csv_name}"
         report = to_jsonable(report)
-        bundle = ModelBundle(version, report["trained_at"], p.model_dump(), pre, {**models, "linreg": linreg}, q, mlp,
-                             opt, sizer, tables, maps, report, dev)
+        bundle = ModelBundle(version=version, trained_at=report["trained_at"], params=p.model_dump(), preprocessor=pre,
+                             models={**models, "linreg": linreg}, optimal=opt, betting=sizer, tables=tables,
+                             maps=maps, report=report)
         save_bundle(bundle, staging)
         gen = commit_generation(staging, directory, version)  # the single atomic pointer commit
         if publish:
             publish(bundle)
     total = time.perf_counter() - T0
     log(f"번들 {version} 커밋 완료 ({gen}) · 총 {total:.1f}s")
-    summary = {"bundle_version": version, "generation_dir": str(gen), "total_seconds": round(total, 2), "device": dev,
+    summary = {"bundle_version": version, "generation_dir": str(gen), "total_seconds": round(total, 2),
                "headline": [{"model_id": r["model_id"], "accuracy": r["accuracy"],
                              "agreement_with_optimal": r["agreement_with_optimal"]} for r in reports],
                "baselines": report["baselines"], "regression": {k: report["regression"][k] for k in ("rmse", "mae", "r2_test")},

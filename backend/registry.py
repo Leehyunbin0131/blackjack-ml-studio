@@ -9,17 +9,20 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import joblib
 import numpy as np
 
+from .betting import BetSizer
+from .models import ML_IDS, MODEL_IDS
 from .policies import Policies
 from .strategy import OptimalTable
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts"
+REPORT_SCHEMA_VERSION = 3
 
 
 def to_jsonable(o):
@@ -49,14 +52,31 @@ class ModelBundle:
     params: dict
     preprocessor: object
     models: dict            # sklearn estimators by id
-    q_table: dict           # {"Q", "N"}
-    mlp: dict               # numpy weights + arch (CPU inference)
     optimal: OptimalTable
-    betting: object         # BetSizer
+    betting: BetSizer
     tables: dict            # dense policy tables by model id
     maps: dict              # strategy maps by model id
     report: dict
-    device_info: dict = field(default_factory=dict)
+
+
+def _upgrade_legacy_bundle(bundle: ModelBundle) -> ModelBundle:
+    """Project a schema-2 generation onto the current API while keeping the trained estimators."""
+    removed_models = {"qlearning", "mlp"}
+    params = {key: value for key, value in bundle.params.items()
+              if key != "device" and not key.startswith(("q_", "mlp_"))}
+    report = {key: value for key, value in bundle.report.items() if key not in removed_models}
+    report.update(schema_version=REPORT_SCHEMA_VERSION, params=params,
+                  classifiers=[row for row in report["classifiers"] if row["model_id"] in ML_IDS],
+                  durations={key: value for key, value in report["durations"].items() if key not in removed_models})
+    betting = {key: value for key, value in report["betting"].items() if key not in {"q_bet_hands", "q_values"}}
+    betting["tc_edge_curve"] = [{key: value for key, value in row.items() if key != "q_bet_mult"}
+                                for row in betting["tc_edge_curve"]]
+    betting["backtest"] = {key: value for key, value in betting["backtest"].items() if not key.startswith("q_bet_")}
+    report["betting"] = betting
+    return replace(bundle, params=params, report=report, betting=BetSizer(bundle.betting.ridge, bundle.betting.blend),
+                   models={key: value for key, value in bundle.models.items() if key in ML_IDS or key == "linreg"},
+                   tables={key: value for key, value in bundle.tables.items() if key in ML_IDS},
+                   maps={key: value for key, value in bundle.maps.items() if key in MODEL_IDS})
 
 
 GEN_FILES = ("blackjack_dataset.csv", "report.json", "bundle.joblib")  # one immutable generation directory
@@ -178,5 +198,7 @@ class Registry:
             if not path.exists():
                 return False
             bundle = joblib.load(path)
+        if bundle.report.get("schema_version") == 2:
+            bundle = _upgrade_legacy_bundle(bundle)
         self.publish(bundle)
         return True

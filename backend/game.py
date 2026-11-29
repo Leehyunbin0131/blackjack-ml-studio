@@ -7,7 +7,7 @@ import time
 import uuid
 from collections import deque
 
-from .betting import bet_advice
+from .betting import BetPolicy, bet_advice
 from .blackjack import ACTIONS, MAX_BET_CAP, MIN_BET, Round, RuleError, Shoe, count_events, hand_value, is_natural
 from .models import ML_IDS, NAME_KO
 
@@ -223,7 +223,7 @@ class Session:
                 "selected": selected, "models": rows, "consensus": consensus,
                 "matrix_cell": {"hand_type": "soft" if soft and total >= 12 else "hard", "row_total": total, "col_up": up}}
 
-    def bet_advice(self, pol, policy: str, base_bet: int) -> dict:
+    def bet_advice(self, pol, policy: BetPolicy, base_bet: int) -> dict:
         if self.phase == "player_turn":
             raise ApiError(409, "INVALID_ACTION", "베팅 조언은 베팅 단계에서만 제공됩니다")
         sh = self.shoe
